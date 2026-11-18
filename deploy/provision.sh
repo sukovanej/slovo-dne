@@ -49,7 +49,7 @@ fi
 sudo -u slovo -H /var/lib/slovo/.local/bin/claude --version
 
 echo "==> Codex CLI (draws the illustrations)"
-tmp=$(mktemp -d)
+tmp=$(mktemp -d /var/tmp/codex.XXXXXX)  # /tmp is RAM-backed and too small on a 512 MB server
 curl -fsSL -o "$tmp/codex.tar.gz" \
   https://github.com/openai/codex/releases/latest/download/codex-x86_64-unknown-linux-musl.tar.gz
 tar -xzf "$tmp/codex.tar.gz" -C "$tmp"
