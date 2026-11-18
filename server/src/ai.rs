@@ -154,6 +154,12 @@ impl Ai {
         if let Some(t) = token {
             cmd.env("CLAUDE_CODE_OAUTH_TOKEN", t);
         }
+        // Skip update checks, telemetry and other startup traffic: on a 1-vCPU server this
+        // halves the time before the CLI even sends the request (about 20 s down to 10 s).
+        cmd.env("DISABLE_AUTOUPDATER", "1")
+            .env("DISABLE_TELEMETRY", "1")
+            .env("DISABLE_ERROR_REPORTING", "1")
+            .env("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1");
         let child = cmd
             .current_dir(&self.workdir)
             .arg("-p")

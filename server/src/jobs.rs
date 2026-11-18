@@ -31,6 +31,23 @@ pub fn start_image(state: &AppState, id: i64) -> AppResult<bool> {
     Ok(claimed)
 }
 
+/// A freshly saved word: examples first, then the picture. Running both CLIs at once on a
+/// small server makes each of them several times slower, so they take turns.
+pub fn start_new_word(state: &AppState, id: i64) -> AppResult<()> {
+    let claimed = state.db.conn().execute(
+        "UPDATE words SET examples_status = 'pending', image_status = 'pending' WHERE id = ?1",
+        [id],
+    )?;
+    if claimed == 1 {
+        let state = state.clone();
+        tokio::spawn(async move {
+            run_examples(state.clone(), id).await;
+            run_image(state, id).await;
+        });
+    }
+    Ok(())
+}
+
 /// Restarts jobs that were interrupted by a shutdown.
 pub fn resume_pending(state: &AppState) -> Result<()> {
     let conn = state.db.conn();

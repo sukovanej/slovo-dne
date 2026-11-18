@@ -48,13 +48,21 @@ if [ ! -x /var/lib/slovo/.local/bin/claude ]; then
 fi
 sudo -u slovo -H /var/lib/slovo/.local/bin/claude --version
 
-echo "==> Codex CLI (draws the illustrations)"
-tmp=$(mktemp -d /var/tmp/codex.XXXXXX)  # /tmp is RAM-backed and too small on a 512 MB server
-curl -fsSL -o "$tmp/codex.tar.gz" \
-  https://github.com/openai/codex/releases/latest/download/codex-x86_64-unknown-linux-musl.tar.gz
-tar -xzf "$tmp/codex.tar.gz" -C "$tmp"
-install -m 755 "$tmp/codex-x86_64-unknown-linux-musl" /usr/local/bin/codex
-rm -rf "$tmp"
+# Pinned: the server relies on `codex exec` flags and the generated_images layout of this release.
+CODEX_RELEASE=rust-v0.170.0
+echo "==> Codex CLI ${CODEX_RELEASE} (draws the illustrations)"
+if [ "$(cat /usr/local/lib/codex-release 2>/dev/null)" != "$CODEX_RELEASE" ]; then
+  tmp=$(mktemp -d /var/tmp/codex.XXXXXX)  # /tmp is RAM-backed and too small on a 512 MB server
+  base="https://github.com/openai/codex/releases/download/${CODEX_RELEASE}"
+  # The image tool runs through codex-code-mode-host, which must sit next to codex.
+  for bin in codex codex-code-mode-host; do
+    curl -fsSL -o "$tmp/$bin.tar.gz" "$base/$bin-x86_64-unknown-linux-musl.tar.gz"
+    tar -xzf "$tmp/$bin.tar.gz" -C "$tmp"
+    install -m 755 "$tmp/$bin-x86_64-unknown-linux-musl" "/usr/local/bin/$bin"
+  done
+  rm -rf "$tmp"
+  echo "$CODEX_RELEASE" > /usr/local/lib/codex-release
+fi
 codex --version
 install -d -o slovo -g slovo -m 700 /var/lib/slovo/.codex
 

@@ -224,8 +224,7 @@ async fn create(
         .map_err(date_conflict)?;
         conn.last_insert_rowid()
     };
-    jobs::start_examples(&state, id)?;
-    jobs::start_image(&state, id)?;
+    jobs::start_new_word(&state, id)?;
     Ok(Json(load(&state.db.conn(), id)?))
 }
 
