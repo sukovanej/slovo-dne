@@ -19,6 +19,8 @@ export default function AddWord() {
   const [de, setDe] = createSignal("");
   const [es, setEs] = createSignal("");
   const [suggestions, setSuggestions] = createSignal<Suggestions | null>(null);
+  /** The Czech term the suggestions (and their picture brief) were made for. */
+  const [suggestedFor, setSuggestedFor] = createSignal("");
   const [suggesting, setSuggesting] = createSignal(false);
   const [saving, setSaving] = createSignal(false);
 
@@ -34,6 +36,7 @@ export default function AddWord() {
     try {
       const s = await api.suggest(cs().trim(), hint().trim());
       setSuggestions(s);
+      setSuggestedFor(cs().trim());
       if (s.de[0]) setDe(s.de[0].term);
       if (s.es[0]) setEs(s.es[0].term);
     } catch (err) {
@@ -51,7 +54,8 @@ export default function AddWord() {
         cs: cs().trim(),
         de: de().trim(),
         es: es().trim(),
-        image_prompt: suggestions()?.image_prompt,
+        // The brief describes the word it was suggested for; a changed word gets a fresh one.
+        image_prompt: suggestedFor() === cs().trim() ? suggestions()?.image_prompt : undefined,
       });
       toast("Uloženo. Věty a obrázek se připravují.", "success");
       navigate(`/slova/${w.id}`);

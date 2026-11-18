@@ -42,7 +42,7 @@ export default function Quiz() {
     if (busy() || feedback() || quiz().status !== "in_progress") return;
     setBusy(true);
     try {
-      const r = await api.answer(quiz().index, choice);
+      const r = await api.answer(quiz().attempt_id, quiz().index, choice);
       setPraise(pick(r.correct ? PRAISE_GOOD : PRAISE_BAD));
       setFeedback({ choice, answer: r.answer, correct: r.correct, next: r.state });
       navigator.vibrate?.(r.correct ? 15 : [30, 40, 30]);

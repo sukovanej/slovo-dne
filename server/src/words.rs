@@ -234,10 +234,15 @@ struct UpdateRequest {
     cs: String,
     de: String,
     es: String,
-    examples_de: Vec<Example>,
-    examples_es: Vec<Example>,
+    /// Sent only when the user edited the sentences; absent means "leave them as they are".
+    #[serde(default)]
+    examples_de: Option<Vec<Example>>,
+    #[serde(default)]
+    examples_es: Option<Vec<Example>>,
 }
 
+/// Saves an edit. Examples are written only when the client sent them and the word itself
+/// didn't change; a changed word gets fresh examples and quiz distractors in the background.
 async fn update(
     _user: CurrentUser,
     State(state): State<AppState>,
@@ -252,27 +257,37 @@ async fn update(
             .filter(|e| !e.text.is_empty())
             .collect()
     };
-    let conn = state.db.conn();
-    let changed = conn
-        .execute(
-            "UPDATE words SET date = ?2, cs = ?3, de = ?4, es = ?5, examples_de = ?6,
-                examples_es = ?7, updated_at = ?8 WHERE id = ?1",
-            (
-                id,
-                &date,
-                &cs,
-                &de,
-                &es,
-                serde_json::to_string(&tidy(req.examples_de))?,
-                serde_json::to_string(&tidy(req.examples_es))?,
-                db::now(),
-            ),
+    let word_changed = {
+        let conn = state.db.conn();
+        let (old_cs, old_de, old_es, examples_status): (String, String, String, String) = conn
+            .query_row(
+                "SELECT cs, de, es, examples_status FROM words WHERE id = ?1",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .optional()?
+            .ok_or(AppError::NotFound("Slovo nenalezeno."))?;
+        let word_changed = (old_cs.as_str(), old_de.as_str(), old_es.as_str()) != (&cs, &de, &es);
+        conn.execute(
+            "UPDATE words SET date = ?2, cs = ?3, de = ?4, es = ?5, updated_at = ?6 WHERE id = ?1",
+            (id, &date, &cs, &de, &es, db::now()),
         )
         .map_err(date_conflict)?;
-    if changed == 0 {
-        return Err(AppError::NotFound("Slovo nenalezeno."));
+        // A running job would overwrite hand edits a moment later, so only write them when idle.
+        if !word_changed && examples_status != "pending" {
+            if let Some(v) = req.examples_de {
+                conn.execute("UPDATE words SET examples_de = ?2 WHERE id = ?1", (id, serde_json::to_string(&tidy(v))?))?;
+            }
+            if let Some(v) = req.examples_es {
+                conn.execute("UPDATE words SET examples_es = ?2 WHERE id = ?1", (id, serde_json::to_string(&tidy(v))?))?;
+            }
+        }
+        word_changed
+    };
+    if word_changed {
+        jobs::start_examples(&state, id)?;
     }
-    Ok(Json(load(&conn, id)?))
+    Ok(Json(load(&state.db.conn(), id)?))
 }
 
 async fn remove(

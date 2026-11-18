@@ -93,7 +93,26 @@ struct ThreadStarted {
     thread_id: String,
 }
 
+/// Removes generated_images entries older than an hour: what earlier failed or killed runs left.
+async fn sweep_codex_outputs(home: &Path) {
+    let root = home.join("generated_images");
+    let Ok(mut entries) = tokio::fs::read_dir(&root).await else { return };
+    while let Ok(Some(entry)) = entries.next_entry().await {
+        let stale = entry
+            .metadata()
+            .await
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.elapsed().ok())
+            .is_some_and(|age| age > Duration::from_secs(3600));
+        if stale {
+            let _ = tokio::fs::remove_dir_all(entry.path()).await;
+        }
+    }
+}
+
 async fn codex_generate(bin: &str, home: &Path, data_dir: &Path, subject: &str) -> Result<Vec<u8>> {
+    sweep_codex_outputs(home).await;
     let workdir = data_dir.join("ai-workdir");
     tokio::fs::create_dir_all(&workdir).await?;
     let instructions = workdir.join("illustrator.md");
@@ -123,23 +142,35 @@ async fn codex_generate(bin: &str, home: &Path, data_dir: &Path, subject: &str) 
         .map_err(|_| anyhow!("codex timed out"))?
         .with_context(|| format!("could not start {bin}"))?;
     let stdout = String::from_utf8_lossy(&out.stdout);
-    if !out.status.success() {
-        bail!(
-            "codex exited with {}: {} {}",
-            out.status,
-            tail(&stdout, 400),
-            tail(&String::from_utf8_lossy(&out.stderr), 400)
-        );
-    }
     let thread_id = stdout
         .lines()
         .filter_map(|l| serde_json::from_str::<ThreadStarted>(l).ok())
         .find(|e| e.kind == "thread.started")
         .map(|e| e.thread_id)
-        .filter(|t| !t.is_empty() && !t.contains(['/', '.']))
-        .ok_or_else(|| anyhow!("codex output had no thread id: {}", tail(&stdout, 400)))?;
+        .filter(|t| !t.is_empty() && !t.contains(['/', '.']));
+    let result = read_codex_image(home, thread_id.as_deref(), &out, &stdout).await;
+    if let Some(t) = &thread_id {
+        let _ = tokio::fs::remove_dir_all(home.join("generated_images").join(t)).await;
+    }
+    result
+}
 
-    let dir = home.join("generated_images").join(&thread_id);
+async fn read_codex_image(
+    home: &Path,
+    thread_id: Option<&str>,
+    out: &std::process::Output,
+    stdout: &str,
+) -> Result<Vec<u8>> {
+    if !out.status.success() {
+        bail!(
+            "codex exited with {}: {} {}",
+            out.status,
+            tail(stdout, 400),
+            tail(&String::from_utf8_lossy(&out.stderr), 400)
+        );
+    }
+    let thread_id = thread_id.ok_or_else(|| anyhow!("codex output had no thread id: {}", tail(stdout, 400)))?;
+    let dir = home.join("generated_images").join(thread_id);
     let mut entries = tokio::fs::read_dir(&dir)
         .await
         .with_context(|| format!("codex made no image (no {})", dir.display()))?;
@@ -150,8 +181,7 @@ async fn codex_generate(bin: &str, home: &Path, data_dir: &Path, subject: &str) 
             break;
         }
     }
-    let _ = tokio::fs::remove_dir_all(&dir).await;
-    png.ok_or_else(|| anyhow!("codex finished without generating an image: {}", tail(&stdout, 400)))
+    png.ok_or_else(|| anyhow!("codex finished without generating an image: {}", tail(stdout, 400)))
 }
 
 fn to_jpeg(bytes: &[u8]) -> Result<Vec<u8>> {

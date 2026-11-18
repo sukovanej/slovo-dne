@@ -86,7 +86,11 @@ async fn stats(user: CurrentUser, State(state): State<AppState>) -> AppResult<Js
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
         .collect::<Result<_, _>>()?;
     let mut days_stmt =
-        conn.prepare("SELECT date, score, total FROM quiz_attempts WHERE user_id = ?1 ORDER BY date")?;
+        // Only finished quizzes count; an abandoned attempt neither extends a streak nor lowers the average.
+        conn.prepare(
+            "SELECT date, score, total FROM quiz_attempts
+             WHERE user_id = ?1 AND finished_at IS NOT NULL ORDER BY date",
+        )?;
     let mut hard_stmt = conn.prepare(
         "SELECT w.id, w.cs, w.de, w.es, SUM(a.correct = 0) AS misses, COUNT(*) AS attempts
          FROM quiz_answers a JOIN words w ON w.id = a.word_id

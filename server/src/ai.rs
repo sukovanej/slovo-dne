@@ -45,6 +45,8 @@ pub struct Ai {
     backend: AiBackend,
     http: reqwest::Client,
     workdir: PathBuf,
+    /// One `claude` process at a time: on a small server two at once each run several times slower.
+    cli_slots: std::sync::Arc<tokio::sync::Semaphore>,
 }
 
 const SYSTEM: &str = "You are a careful lexicographer helping a Czech couple learn German and Spanish. \
@@ -55,7 +57,7 @@ Prefer common, everyday usage. Answer only with the requested JSON.";
 
 impl Ai {
     pub fn new(backend: AiBackend, http: reqwest::Client, workdir: PathBuf) -> Self {
-        Ai { backend, http, workdir }
+        Ai { backend, http, workdir, cli_slots: std::sync::Arc::new(tokio::sync::Semaphore::new(1)) }
     }
 
     pub async fn suggest(&self, cs: &str, hint: Option<&str>) -> Result<Suggestions> {
@@ -164,6 +166,7 @@ impl Ai {
         prompt: &str,
         schema: Option<&Value>,
     ) -> Result<Value> {
+        let _slot = self.cli_slots.acquire().await?;
         tokio::fs::create_dir_all(&self.workdir).await.ok();
         let mut cmd = Command::new(bin);
         if let Some(t) = token {

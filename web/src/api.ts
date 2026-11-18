@@ -51,6 +51,7 @@ export interface Suggestions {
 export type Direction = "to_target" | "to_cs";
 
 export interface QuizState {
+  attempt_id: number | null;
   date: string;
   status: "empty" | "ready" | "in_progress" | "done";
   learning: Lang;
@@ -110,12 +111,25 @@ export class ApiError extends Error {
 }
 
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const res = await fetch(path, {
+  const res = await send(method, path, body);
+  if (res.status === 401 && path !== "/api/me") {
+    // The session expired mid-use: reload into the login screen instead of a dead-end error.
+    window.location.reload();
+    return new Promise<T>(() => {});
+  }
+  return readJson<T>(res);
+}
+
+function send(method: string, path: string, body?: unknown): Promise<Response> {
+  return fetch(path, {
     method,
     headers: method === "GET" ? {} : { "Content-Type": "application/json" },
     body: method === "GET" ? undefined : JSON.stringify(body ?? {}),
     credentials: "same-origin",
   });
+}
+
+async function readJson<T>(res: Response): Promise<T> {
   if (!res.ok) {
     let message = `Chyba ${res.status}`;
     try {
@@ -145,8 +159,9 @@ export const api = {
       cs: string;
       de: string;
       es: string;
-      examples_de: Example[];
-      examples_es: Example[];
+      /** Omit to leave the stored sentences untouched. */
+      examples_de?: Example[];
+      examples_es?: Example[];
     },
   ) => request<WordDetail>("PUT", `/api/words/${id}`, w),
   deleteWord: (id: number) => request<{ ok: boolean }>("DELETE", `/api/words/${id}`),
@@ -154,6 +169,7 @@ export const api = {
   nextImage: (id: number) => request<WordDetail>("POST", `/api/words/${id}/image/next`),
   quiz: () => request<QuizState>("GET", "/api/quiz"),
   startQuiz: () => request<QuizState>("POST", "/api/quiz/start"),
-  answer: (index: number, choice: number) => request<AnswerResult>("POST", "/api/quiz/answer", { index, choice }),
+  answer: (attemptId: number | null, index: number, choice: number) =>
+    request<AnswerResult>("POST", "/api/quiz/answer", { attempt_id: attemptId, index, choice }),
   stats: () => request<Stats>("GET", "/api/stats"),
 };

@@ -22,6 +22,8 @@ use crate::{
 
 pub const QUIZ_LEN: usize = 10;
 const OPTIONS: usize = 5;
+/// A question with fewer options than this is too easy to count; it is skipped.
+const MIN_OPTIONS: usize = 4;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -95,7 +97,7 @@ pub fn build_questions(
 
     keyed
         .into_iter()
-        .map(|(_, w, dir)| {
+        .filter_map(|(_, w, dir)| {
             let (prompt, correct, others, fallback): (&str, &str, Vec<&str>, &[String]) = match dir {
                 Direction::ToTarget => (
                     &w.cs,
@@ -124,9 +126,12 @@ pub fn build_questions(
                     options.push(cand.trim().to_string());
                 }
             }
+            if options.len() + 1 < MIN_OPTIONS {
+                return None;
+            }
             let answer = rng.random_range(0..=options.len());
             options.insert(answer, correct.to_string());
-            Question { word_id: w.id, direction: dir, prompt: prompt.to_string(), options, answer }
+            Some(Question { word_id: w.id, direction: dir, prompt: prompt.to_string(), options, answer })
         })
         .collect()
 }
@@ -170,6 +175,9 @@ struct PartnerResult {
 
 #[derive(Serialize)]
 struct QuizState {
+    /// The attempt this state describes; answers are sent against it, so a quiz started
+    /// before midnight can still be finished after.
+    attempt_id: Option<i64>,
     date: String,
     status: Status,
     learning: Lang,
@@ -185,31 +193,52 @@ struct QuizState {
 
 struct Attempt {
     id: i64,
+    date: String,
     questions: Vec<Question>,
     answers: Vec<Answer>,
     score: i64,
 }
 
-fn load_attempt(conn: &rusqlite::Connection, user_id: i64, date: &str) -> AppResult<Option<Attempt>> {
+fn query_attempt(
+    conn: &rusqlite::Connection,
+    filter: &str,
+    params: impl rusqlite::Params,
+) -> AppResult<Option<Attempt>> {
     let row = conn
         .query_row(
-            "SELECT id, questions, answers, score FROM quiz_attempts WHERE user_id = ?1 AND date = ?2",
-            (user_id, date),
-            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, i64>(3)?)),
+            &format!("SELECT id, date, questions, answers, score FROM quiz_attempts WHERE {filter}"),
+            params,
+            |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, i64>(4)?,
+                ))
+            },
         )
         .optional()?;
-    row.map(|(id, q, a, score)| {
-        Ok(Attempt { id, questions: serde_json::from_str(&q)?, answers: serde_json::from_str(&a)?, score })
+    row.map(|(id, date, q, a, score)| {
+        Ok(Attempt { id, date, questions: serde_json::from_str(&q)?, answers: serde_json::from_str(&a)?, score })
     })
     .transpose()
+}
+
+fn load_attempt(conn: &rusqlite::Connection, user_id: i64, date: &str) -> AppResult<Option<Attempt>> {
+    query_attempt(conn, "user_id = ?1 AND date = ?2", (user_id, date))
+}
+
+fn load_attempt_by_id(conn: &rusqlite::Connection, user_id: i64, id: i64) -> AppResult<Option<Attempt>> {
+    query_attempt(conn, "user_id = ?1 AND id = ?2", (user_id, id))
 }
 
 fn word_count(conn: &rusqlite::Connection) -> AppResult<i64> {
     Ok(conn.query_row("SELECT COUNT(*) FROM words", [], |r| r.get(0))?)
 }
 
-fn build_state(state: &AppState, user: &CurrentUser) -> AppResult<QuizState> {
-    let date = today().to_string();
+fn build_state(state: &AppState, user: &CurrentUser, date: &str) -> AppResult<QuizState> {
+    let date = date.to_string();
     let conn = state.db.conn();
     let attempt = load_attempt(&conn, user.id, &date)?;
 
@@ -234,6 +263,7 @@ fn build_state(state: &AppState, user: &CurrentUser) -> AppResult<QuizState> {
 
     let (from, to) = (user.learning.code(), "cs");
     let mut st = QuizState {
+        attempt_id: attempt.as_ref().map(|a| a.id),
         date,
         status: Status::Ready,
         learning: user.learning,
@@ -291,7 +321,7 @@ fn build_state(state: &AppState, user: &CurrentUser) -> AppResult<QuizState> {
 }
 
 async fn state_today(user: CurrentUser, State(state): State<AppState>) -> AppResult<Json<QuizState>> {
-    Ok(Json(build_state(&state, &user)?))
+    Ok(Json(build_state(&state, &user, &today().to_string())?))
 }
 
 fn load_quiz_words(conn: &rusqlite::Connection, learning: Lang) -> AppResult<Vec<QuizWord>> {
@@ -343,6 +373,11 @@ async fn start(user: CurrentUser, State(state): State<AppState>) -> AppResult<Js
             }
             let history = load_history(&conn, user.id)?;
             let questions = build_questions(&words, &history, today(), &mut rand::rng());
+            if questions.is_empty() {
+                return Err(AppError::BadRequest(
+                    "Kvíz se ještě chystá. Počkejte, až AI dopíše příklady, nebo přidejte další slovo.".into(),
+                ));
+            }
             conn.execute(
                 "INSERT INTO quiz_attempts (user_id, date, questions, total, started_at)
                  VALUES (?1, ?2, ?3, ?4, ?5)",
@@ -350,11 +385,14 @@ async fn start(user: CurrentUser, State(state): State<AppState>) -> AppResult<Js
             )?;
         }
     }
-    Ok(Json(build_state(&state, &user)?))
+    Ok(Json(build_state(&state, &user, &date)?))
 }
 
 #[derive(Deserialize)]
 struct AnswerRequest {
+    /// Older clients omit it; then today's attempt is used.
+    #[serde(default)]
+    attempt_id: Option<i64>,
     index: usize,
     choice: usize,
 }
@@ -371,11 +409,14 @@ async fn answer(
     State(state): State<AppState>,
     Json(req): Json<AnswerRequest>,
 ) -> AppResult<Json<AnswerResponse>> {
-    let date = today().to_string();
-    let (correct, answer) = {
+    let (correct, answer, date) = {
         let conn = state.db.conn();
-        let mut a = load_attempt(&conn, user.id, &date)?
-            .ok_or_else(|| AppError::BadRequest("Kvíz ještě nezačal.".into()))?;
+        let found = match req.attempt_id {
+            Some(id) => load_attempt_by_id(&conn, user.id, id)?,
+            None => load_attempt(&conn, user.id, &today().to_string())?,
+        };
+        let mut a = found.ok_or_else(|| AppError::BadRequest("Kvíz ještě nezačal.".into()))?;
+        let date = a.date.clone();
         let q = a
             .questions
             .get(req.index)
@@ -384,7 +425,7 @@ async fn answer(
         if req.index < a.answers.len() {
             // Already answered (double tap or retry): report the stored result.
             let prev = &a.answers[req.index];
-            (prev.correct, q.answer)
+            (prev.correct, q.answer, date)
         } else if req.index > a.answers.len() {
             return Err(AppError::BadRequest("Otázky jdou popořadě.".into()));
         } else {
@@ -408,10 +449,10 @@ async fn answer(
                  VALUES (?1, ?2, ?3, ?4, ?5)",
                 (a.id, user.id, q.word_id, correct, now),
             )?;
-            (correct, q.answer)
+            (correct, q.answer, date)
         }
     };
-    Ok(Json(AnswerResponse { correct, answer, state: build_state(&state, &user)? }))
+    Ok(Json(AnswerResponse { correct, answer, state: build_state(&state, &user, &date)? }))
 }
 
 #[cfg(test)]
@@ -465,6 +506,19 @@ mod tests {
         for q in &qs {
             assert!(q.options.iter().all(|o| o.starts_with("cs") || o.starts_with("es")));
         }
+    }
+
+    #[test]
+    fn skips_questions_without_enough_options() {
+        let mut a = word(1, 17, "jídlo", "la comida");
+        let mut b = word(2, 18, "snídaně", "el desayuno");
+        a.distractors_cs.clear();
+        a.distractors_target.clear();
+        b.distractors_cs.clear();
+        b.distractors_target.clear();
+        let today = NaiveDate::from_ymd_opt(2026, 11, 18).unwrap();
+        let qs = build_questions(&[a, b], &History::new(), today, &mut rand::rng());
+        assert!(qs.is_empty(), "two options per question is too few: {qs:?}");
     }
 
     #[test]

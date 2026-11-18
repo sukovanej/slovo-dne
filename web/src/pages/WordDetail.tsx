@@ -66,8 +66,12 @@ export default function WordDetail() {
   const redraw = () => act(() => api.nextImage(word().id));
   const rewrite = () => act(() => api.regenerate(word().id));
 
+  /** The sentences as they were when editing started, to tell whether the user changed them. */
+  let examplesAtStart = "";
+
   const startEdit = () => {
     const w = word();
+    examplesAtStart = JSON.stringify([w.examples_de, w.examples_es]);
     setDraft((d) => {
       d.date = w.date;
       d.cs = w.cs;
@@ -82,7 +86,18 @@ export default function WordDetail() {
   const saveEdit = async () => {
     setSaving(true);
     try {
-      setWord(await api.updateWord(word().id, snapshot(draft)));
+      const d = snapshot(draft);
+      const examplesEdited = JSON.stringify([d.examples_de, d.examples_es]) !== examplesAtStart;
+      setWord(
+        await api.updateWord(word().id, {
+          date: d.date,
+          cs: d.cs,
+          de: d.de,
+          es: d.es,
+          // Only send sentences the user actually touched; otherwise a job's fresh ones stay.
+          ...(examplesEdited ? { examples_de: d.examples_de, examples_es: d.examples_es } : {}),
+        }),
+      );
       setEditing(false);
       toast("Uloženo.", "success");
     } catch (e) {

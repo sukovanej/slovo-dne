@@ -1,12 +1,27 @@
-import { Loading, useContext, type ParentComponent } from "solid-js";
+import { Loading, onSettled, useContext, type ParentComponent } from "solid-js";
 import { api } from "../api";
-import { MeContext } from "../lib";
+import { MeContext, todayIso } from "../lib";
 import Icon from "./Icon";
 import Logo from "./Logo";
 import { DialogHost, Menu, ToastHost } from "./ui";
 
 const Layout: ParentComponent = (props) => {
   const me = useContext(MeContext);
+  // An installed app can sit in the background overnight. When it comes back on a new day,
+  // reload so "today", the word of the day and the quiz are fresh.
+  onSettled(() => {
+    const loadedOn = todayIso();
+    const onVisible = () => {
+      if (document.visibilityState === "visible" && todayIso() !== loadedOn) window.location.reload();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("focus", onVisible);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("focus", onVisible);
+    };
+  });
+
   const logout = async () => {
     await api.logout();
     window.location.href = "/";
