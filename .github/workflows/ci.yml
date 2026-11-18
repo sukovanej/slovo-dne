@@ -1,0 +1,21 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - run: touch .env
+      - uses: jdx/mise-action@v5.2.10
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          workspaces: server
+      - run: mise run install
+      # The server embeds web/dist at compile time.
+      - run: mise run build:web
+      - run: mise run check

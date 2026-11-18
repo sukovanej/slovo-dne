@@ -1,0 +1,17 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "server",
+      "runtimeExecutable": "env",
+      "runtimeArgs": ["AI_BACKEND=cli", "IMAGE_BACKEND=codex", "mise", "run", "dev:server"],
+      "port": 3000
+    },
+    {
+      "name": "web",
+      "runtimeExecutable": "mise",
+      "runtimeArgs": ["run", "dev:web"],
+      "port": 5173
+    }
+  ]
+}

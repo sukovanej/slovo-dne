@@ -1,0 +1,30 @@
+name: Provision
+
+# One-time (and safe to re-run) server setup: Caddy, firewall, swap, app user, Claude and Codex CLIs,
+# systemd unit, nightly backup. After the first run, log Codex in once: `mise run codex-login`.
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  provision:
+    runs-on: ubuntu-24.04
+    environment: production
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Set up SSH
+        run: |
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
+      - name: Run provision.sh on the server
+        run: ssh "$DEPLOY_HOST" "DOMAIN=slovo.example.com bash -s" < deploy/provision.sh
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}

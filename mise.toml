@@ -1,0 +1,79 @@
+[tools]
+rust = { version = "1.98", targets = "x86_64-unknown-linux-musl" }
+node = "24"
+pnpm = "11"
+zig = "0.15"
+"github:rust-cross/cargo-zigbuild" = "0.24.1"
+
+[env]
+# Secrets live in .env (gitignored): CLAUDE_TOKEN, BOB_EMAIL, ALICE_EMAIL,
+# GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, DEPLOY_HOST.
+_.file = ".env"
+RUST_LOG = "slovo_dne=debug,tower_http=info"
+BIND = "127.0.0.1:3000"
+PUBLIC_URL = "http://localhost:5173"
+DATA_DIR = "{{config_root}}/.data"
+DOMAIN = "slovo.example.com"
+# The day you started; the word list shows every day since then that still lacks a word.
+START_DATE = "2026-01-01"
+# mock = canned AI output; set AI_BACKEND=cli in .env to call Haiku through the claude CLI locally.
+AI_BACKEND = "{{ env.AI_BACKEND | default(value='mock') }}"
+# mock = placeholder pictures; set IMAGE_BACKEND=codex in .env to draw with your local Codex login.
+IMAGE_BACKEND = "{{ env.IMAGE_BACKEND | default(value='mock') }}"
+DEV_LOGIN = "1"
+ALLOWED_USERS = "{{ env.BOB_EMAIL | default(value='bob@example.com') }}:de:Bob,{{ env.ALICE_EMAIL | default(value='alice@example.com') }}:es:Alice"
+
+[tasks.install]
+description = "Install frontend dependencies"
+dir = "web"
+run = "pnpm install --frozen-lockfile"
+
+[tasks."dev:server"]
+description = "Run the Rust server with dev settings"
+dir = "server"
+run = "mkdir -p ../web/dist && cargo run"
+
+[tasks."dev:web"]
+description = "Run the Vite dev server (proxies /api, /auth, /images to the Rust server)"
+dir = "web"
+run = "pnpm dev"
+
+[tasks.dev]
+description = "Run server and frontend together"
+depends = ["dev:server", "dev:web"]
+
+[tasks.check]
+description = "Typecheck frontend, lint and test backend"
+run = [
+  "cd web && pnpm typecheck",
+  "cd server && cargo clippy --all-targets -- -D warnings",
+  "cd server && cargo test",
+]
+
+[tasks."build:web"]
+description = "Build the frontend into web/dist"
+dir = "web"
+run = "pnpm build"
+
+[tasks."build:release"]
+description = "Cross-compile a static Linux x86_64 binary with the frontend embedded"
+depends = ["build:web"]
+dir = "server"
+run = "cargo zigbuild --release --target x86_64-unknown-linux-musl"
+
+[tasks.provision]
+description = "One-time setup of a fresh Ubuntu server (needs DEPLOY_HOST and DOMAIN)"
+run = "ssh \"$DEPLOY_HOST\" \"DOMAIN=$DOMAIN bash -s\" < deploy/provision.sh"
+
+[tasks.deploy]
+description = "Build, upload and restart the app on the server (needs DEPLOY_HOST)"
+depends = ["build:release"]
+run = "deploy/deploy.sh"
+
+[tasks.codex-login]
+description = "Log the server's Codex CLI into your ChatGPT account (device code, run once)"
+run = "ssh -t \"$DEPLOY_HOST\" sudo -u slovo -H env CODEX_HOME=/var/lib/slovo/.codex codex login --device-auth"
+
+[tasks.logs]
+description = "Follow the app logs on the server"
+run = "ssh \"$DEPLOY_HOST\" journalctl -u slovo -f -n 100"
