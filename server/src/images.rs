@@ -21,6 +21,34 @@ warm and cheerful, no text, no letters, no numbers, no words anywhere in the ima
 
 const MAX_WIDTH: u32 = 960;
 
+/// Replaces Codex's own (long, coding-oriented) instructions.
+const INSTRUCTIONS: &str = "You are an illustrator. When asked for an image, call the image generation \
+tool exactly once with a detailed prompt, then reply \"done\". Never run commands or read files.\n";
+
+/// Codex features that add tools or context an illustration never needs. Turning them off,
+/// together with the short instructions above, cuts input from about 47k to 12k tokens per image.
+/// Unknown names are ignored by Codex, so this list is safe across versions.
+const DISABLED_FEATURES: &[&str] = &[
+    "apps",
+    "browser_use",
+    "browser_use_external",
+    "computer_use",
+    "goals",
+    "hooks",
+    "in_app_browser",
+    "in_app_chat",
+    "in_app_local_automation",
+    "mentions_v2",
+    "multi_agent",
+    "plugins",
+    "realtime_conversation",
+    "remote_plugin",
+    "shell_snapshot",
+    "shell_tool",
+    "skill_search",
+    "sleep_tool",
+];
+
 pub fn images_dir(data_dir: &Path) -> PathBuf {
     data_dir.join("images")
 }
@@ -68,19 +96,24 @@ struct ThreadStarted {
 async fn codex_generate(bin: &str, home: &Path, data_dir: &Path, subject: &str) -> Result<Vec<u8>> {
     let workdir = data_dir.join("ai-workdir");
     tokio::fs::create_dir_all(&workdir).await?;
-    let prompt = format!(
-        "Use your built-in image generation tool directly to create exactly one image. \
-         Do not read any files and do not run any shell commands. \
-         Image: {subject}. Style: {STYLE} When done, reply with just \"done\"."
-    );
-    let child = Command::new(bin)
-        .current_dir(&workdir)
+    let instructions = workdir.join("illustrator.md");
+    tokio::fs::write(&instructions, INSTRUCTIONS).await?;
+    let prompt = format!("Image: {subject}. Style: {STYLE}");
+    let mut cmd = Command::new(bin);
+    cmd.current_dir(&workdir)
         .env("CODEX_HOME", home)
         .args(["exec", "--skip-git-repo-check", "--ephemeral", "--ignore-user-config"])
-        .args(["--enable", "image_generation"])
-        .args(["--sandbox", "read-only"])
+        .args(["-c", "features.image_generation=true"]);
+    for f in DISABLED_FEATURES {
+        cmd.args(["-c", &format!("features.{f}=false")]);
+    }
+    let child = cmd
+        .args(["-c", &format!("model_instructions_file={:?}", instructions.display().to_string())])
+        .args(["-c", "web_search=\"disabled\""])
         .args(["-c", "model_reasoning_effort=\"low\""])
+        .args(["--sandbox", "read-only"])
         .arg("--json")
+        .arg("--")
         .arg(&prompt)
         .stdin(Stdio::null())
         .kill_on_drop(true)

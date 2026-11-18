@@ -76,6 +76,7 @@ impl Ai {
              makes the meaning obvious to an illustrator, even for abstract words (e.g. for \"deal\": \
              two people shaking hands over a table). No text or letters in the scene."
         );
+        let shape = r#"{"de":[{"term":"","note":""}],"es":[{"term":"","note":""}],"image_prompt":""}"#;
         let schema = json!({
             "type": "object",
             "properties": {
@@ -86,7 +87,7 @@ impl Ai {
             "required": ["de", "es", "image_prompt"],
             "additionalProperties": false
         });
-        self.run(&prompt, schema).await
+        self.run(&prompt, shape, schema).await
     }
 
     pub async fn enrich(&self, cs: &str, de: &str, es: &str) -> Result<Enrichment> {
@@ -103,6 +104,7 @@ impl Ai {
                multiple-choice quiz, in that language. They must be real words of the same word class, \
                plausible but clearly different in meaning (not synonyms). Nouns keep their article."
         );
+        let shape = r#"{"examples_de":[{"text":"","cs":""}],"examples_es":[{"text":"","cs":""}],"distractors_cs":[""],"distractors_de":[""],"distractors_es":[""]}"#;
         let examples = json!({
             "type": "array",
             "items": {
@@ -126,19 +128,32 @@ impl Ai {
                          "distractors_de", "distractors_es"],
             "additionalProperties": false
         });
-        self.run(&prompt, schema).await
+        self.run(&prompt, shape, schema).await
     }
 
-    async fn run<T: DeserializeOwned>(&self, prompt: &str, schema: Value) -> Result<T> {
-        let value = match &self.backend {
-            AiBackend::Cli { bin, model, token } => {
-                self.run_cli(bin, model, token.as_deref(), prompt, &schema).await?
-            }
-            AiBackend::Api { key, model } => self.run_api(key, model, prompt, &schema).await?,
-            AiBackend::Mock => bail!("mock backend has no generic run"),
+    /// `shape` is a compact JSON example of the expected answer; `schema` is the strict version.
+    async fn run<T: DeserializeOwned>(&self, prompt: &str, shape: &str, schema: Value) -> Result<T> {
+        let decode = |value: Value| -> Result<T> {
+            serde_json::from_value(value.clone())
+                .with_context(|| format!("AI output did not match the schema: {value}"))
         };
-        serde_json::from_value(value.clone())
-            .with_context(|| format!("AI output did not match the schema: {value}"))
+        match &self.backend {
+            AiBackend::Cli { bin, model, token } => {
+                // Plain JSON first: one model request. `--json-schema` makes the CLI do a second
+                // round trip, so it is only the fallback when the plain answer doesn't parse.
+                let plain = format!("{prompt}\n\nReply with only a JSON object of this shape, no code fence: {shape}");
+                let first = self.run_cli(bin, model, token.as_deref(), &plain, None).await.and_then(decode);
+                match first {
+                    Ok(v) => Ok(v),
+                    Err(e) => {
+                        tracing::warn!("plain JSON answer unusable, retrying with schema: {e:#}");
+                        decode(self.run_cli(bin, model, token.as_deref(), prompt, Some(&schema)).await?)
+                    }
+                }
+            }
+            AiBackend::Api { key, model } => decode(self.run_api(key, model, prompt, &schema).await?),
+            AiBackend::Mock => bail!("mock backend has no generic run"),
+        }
     }
 
     async fn run_cli(
@@ -147,7 +162,7 @@ impl Ai {
         model: &str,
         token: Option<&str>,
         prompt: &str,
-        schema: &Value,
+        schema: Option<&Value>,
     ) -> Result<Value> {
         tokio::fs::create_dir_all(&self.workdir).await.ok();
         let mut cmd = Command::new(bin);
@@ -160,6 +175,9 @@ impl Ai {
             .env("DISABLE_TELEMETRY", "1")
             .env("DISABLE_ERROR_REPORTING", "1")
             .env("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1");
+        if let Some(schema) = schema {
+            cmd.args(["--json-schema", &schema.to_string()]);
+        }
         let child = cmd
             .current_dir(&self.workdir)
             .arg("-p")
@@ -168,10 +186,12 @@ impl Ai {
             // Thinking roughly doubles latency here and adds nothing for short structured output.
             .args(["--effort", "low"])
             .args(["--output-format", "json"])
-            .args(["--json-schema", &schema.to_string()])
+            // Our own short system prompt replaces Claude Code's; no tools, settings, CLAUDE.md
+            // or dynamic sections (date, cwd, git status) are sent. About 650 input tokens per call.
             .args(["--system-prompt", SYSTEM])
             .args(["--tools", ""])
             .args(["--setting-sources", ""])
+            .arg("--exclude-dynamic-system-prompt-sections")
             .arg("--no-session-persistence")
             .stdin(std::process::Stdio::null())
             .kill_on_drop(true)
