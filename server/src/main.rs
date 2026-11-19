@@ -72,6 +72,7 @@ async fn main() -> anyhow::Result<()> {
             (&u.email, &u.name, u.learning.code()),
         )?;
     }
+    remove_stale_users(&db, &cfg)?;
     let http = reqwest::Client::builder()
         .user_agent("slovo-dne/1.0")
         .timeout(std::time::Duration::from_secs(30))
@@ -116,6 +117,32 @@ async fn main() -> anyhow::Result<()> {
     let listener = tokio::net::TcpListener::bind(&bind).await?;
     tracing::info!("listening on {bind}");
     axum::serve(listener, app).with_graceful_shutdown(shutdown()).await?;
+    Ok(())
+}
+
+/// After an email in ALLOWED_USERS changes, the old address would linger as a second user and
+/// show up twice in stats. Drop such users when they have no data; keep (and warn about) any
+/// that do, so nothing is ever lost silently.
+fn remove_stale_users(db: &db::Db, cfg: &Config) -> anyhow::Result<()> {
+    let allowed: Vec<String> = cfg.allowed.iter().map(|u| u.email.clone()).collect();
+    let conn = db.conn();
+    let mut stmt = conn.prepare(
+        "SELECT id, name,
+            EXISTS(SELECT 1 FROM quiz_attempts a WHERE a.user_id = users.id)
+            OR EXISTS(SELECT 1 FROM words w WHERE w.created_by = users.id)
+         FROM users WHERE email NOT IN (SELECT value FROM json_each(?1))",
+    )?;
+    let stale: Vec<(i64, String, bool)> = stmt
+        .query_map([serde_json::to_string(&allowed)?], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<Result<_, _>>()?;
+    for (id, name, has_data) in stale {
+        if has_data {
+            tracing::warn!("user {name} (id {id}) is no longer in ALLOWED_USERS but has data; keeping it");
+        } else {
+            conn.execute("DELETE FROM users WHERE id = ?1", [id])?;
+            tracing::info!("removed user {name} (id {id}): no longer in ALLOWED_USERS");
+        }
+    }
     Ok(())
 }
 
