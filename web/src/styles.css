@@ -46,6 +46,10 @@
   --shadow: 0 1px 2px rgb(28 26 23 / 0.05), 0 8px 24px rgb(28 26 23 / 0.06);
   --shadow-lg: 0 24px 60px rgb(28 26 23 / 0.18);
   --dock-h: 68px;
+  /* The dock floats just above the home indicator instead of a full inset higher. */
+  --dock-bottom: max(14px, calc(env(safe-area-inset-bottom) - 8px));
+  --gutter-l: max(16px, env(safe-area-inset-left));
+  --gutter-r: max(16px, env(safe-area-inset-right));
   --ease-bounce: cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 
@@ -97,6 +101,24 @@ body {
   font: 16px/1.5 var(--font-body);
   -webkit-font-smoothing: antialiased;
   -webkit-tap-highlight-color: transparent;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+/* Installed on the home screen: behave like an app, not a web page. */
+@media (display-mode: standalone) {
+  a,
+  img,
+  svg {
+    -webkit-touch-callout: none;
+  }
+
+  .topbar,
+  .dock,
+  .brand {
+    -webkit-user-select: none;
+    user-select: none;
+  }
 }
 
 a {
@@ -162,7 +184,7 @@ button {
 
 .shell {
   min-height: 100dvh;
-  padding-bottom: calc(var(--dock-h) + 28px + env(safe-area-inset-bottom));
+  padding-bottom: calc(var(--dock-h) + var(--dock-bottom) + 14px);
 }
 
 .topbar {
@@ -172,7 +194,7 @@ button {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: calc(10px + env(safe-area-inset-top)) 16px 10px;
+  padding: calc(10px + env(safe-area-inset-top)) var(--gutter-r) 10px var(--gutter-l);
   background: color-mix(in srgb, var(--bg) 82%, transparent);
   backdrop-filter: saturate(1.4) blur(14px);
   -webkit-backdrop-filter: saturate(1.4) blur(14px);
@@ -219,7 +241,7 @@ button {
 .page {
   max-width: 720px;
   margin: 0 auto;
-  padding: 8px 16px 32px;
+  padding: 8px var(--gutter-r) 32px var(--gutter-l);
   display: flex;
   flex-direction: column;
   gap: 20px;
@@ -282,7 +304,7 @@ button {
 .dock {
   position: fixed;
   left: 50%;
-  bottom: calc(14px + env(safe-area-inset-bottom));
+  bottom: var(--dock-bottom);
   transform: translateX(-50%);
   z-index: 30;
   display: grid;
@@ -314,6 +336,42 @@ button {
 
 .dock a .icon {
   transition: transform 0.25s var(--ease-bounce);
+}
+
+/* The tap highlight is off, so give the press itself some feedback. */
+.dock a:active .icon {
+  transform: scale(0.88);
+  transition-duration: 0.08s;
+}
+
+.update-bar {
+  position: fixed;
+  left: 50%;
+  bottom: calc(var(--dock-bottom) + var(--dock-h) + 10px);
+  transform: translateX(-50%);
+  z-index: 31;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: min(420px, calc(100% - 24px));
+  padding: 8px 8px 8px 14px;
+  border-radius: 18px;
+  background: var(--primary);
+  color: var(--on-primary);
+  box-shadow: var(--shadow-lg);
+  font-size: 0.9rem;
+  font-weight: 550;
+  animation: toast-in 0.3s var(--ease-bounce);
+}
+
+.update-bar span {
+  flex: 1;
+}
+
+.update-bar .btn {
+  border-color: transparent;
+  background: var(--accent);
+  color: var(--on-accent);
 }
 
 .dock a[aria-current="page"],
@@ -1388,7 +1446,7 @@ input.big {
   right: 0;
   bottom: 0;
   z-index: 35;
-  padding: 18px 16px calc(18px + env(safe-area-inset-bottom));
+  padding: 18px var(--gutter-r) calc(18px + env(safe-area-inset-bottom)) var(--gutter-l);
   display: flex;
   flex-direction: column;
   gap: 12px;

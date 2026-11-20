@@ -1,26 +1,14 @@
-import { Loading, onSettled, useContext, type ParentComponent } from "solid-js";
+import { Loading, onSettled, Show, useContext, type ParentComponent } from "solid-js";
 import { api } from "../api";
-import { MeContext, todayIso } from "../lib";
+import { MeContext } from "../lib";
+import { updateReady, watchForUpdates } from "../update";
 import Icon from "./Icon";
 import Logo from "./Logo";
 import { DialogHost, Menu, ToastHost } from "./ui";
 
 const Layout: ParentComponent = (props) => {
   const me = useContext(MeContext);
-  // An installed app can sit in the background overnight. When it comes back on a new day,
-  // reload so "today", the word of the day and the quiz are fresh.
-  onSettled(() => {
-    const loadedOn = todayIso();
-    const onVisible = () => {
-      if (document.visibilityState === "visible" && todayIso() !== loadedOn) window.location.reload();
-    };
-    document.addEventListener("visibilitychange", onVisible);
-    window.addEventListener("focus", onVisible);
-    return () => {
-      document.removeEventListener("visibilitychange", onVisible);
-      window.removeEventListener("focus", onVisible);
-    };
-  });
+  onSettled(watchForUpdates);
 
   const logout = async () => {
     await api.logout();
@@ -70,6 +58,15 @@ const Layout: ParentComponent = (props) => {
           Statistiky
         </a>
       </nav>
+      <Show when={updateReady()}>
+        <div class="update-bar" role="status">
+          <Icon name="refresh" size={18} />
+          <span>Je tu nová verze aplikace.</span>
+          <button class="btn btn-sm" onClick={() => window.location.reload()}>
+            Aktualizovat
+          </button>
+        </div>
+      </Show>
       <DialogHost />
       <ToastHost />
     </div>
