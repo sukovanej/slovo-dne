@@ -51,7 +51,7 @@ The server passes `CLAUDE_TOKEN` only to the `claude` subprocess. It is never ex
 1. Create an Ubuntu server and add your SSH key. The cheapest size is enough, because nothing compiles on the server.
 2. DNS: wherever `example.com` is managed, add an `A` record `alice` pointing at the server's IP.
 3. Put `DEPLOY_HOST=root@<ip>` in `.env`.
-4. Run the one-time setup. It installs Caddy, the firewall, a `slovo` system user, the Claude and Codex CLIs, a systemd unit and a nightly backup:
+4. Run the one-time setup. It installs Caddy, the firewall, a `slovo` system user, the Claude and Codex CLIs, a systemd unit and a nightly backup. The Caddy site goes into its own file, `/etc/caddy/sites/slovo.caddy`, imported from the main Caddyfile, so other apps on the same server keep theirs:
 
    ```bash
    mise run provision

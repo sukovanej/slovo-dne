@@ -95,13 +95,23 @@ UNIT
 systemctl daemon-reload
 systemctl enable slovo >/dev/null
 
-echo "==> Caddy site"
-cat > /etc/caddy/Caddyfile <<CADDY
+echo "==> Caddy site (its own file; the server may host other apps' sites too)"
+install -d -m 755 /etc/caddy/sites
+cat > /etc/caddy/sites/slovo.caddy <<CADDY
 ${DOMAIN} {
 	encode zstd gzip
 	reverse_proxy 127.0.0.1:3000
 }
 CADDY
+touch /etc/caddy/Caddyfile
+# Older setups wrote this site straight into the main Caddyfile: take it out,
+# so it isn't defined twice, and leave everything else in the file alone.
+awk -v start="${DOMAIN} {" '$0 == start { skip = 1; next } skip && $0 == "}" { skip = 0; next } !skip' \
+  /etc/caddy/Caddyfile > /etc/caddy/Caddyfile.new
+mv /etc/caddy/Caddyfile.new /etc/caddy/Caddyfile
+grep -qxF 'import /etc/caddy/sites/*.caddy' /etc/caddy/Caddyfile \
+  || printf '\nimport /etc/caddy/sites/*.caddy\n' >> /etc/caddy/Caddyfile
+caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null
 systemctl reload caddy || systemctl restart caddy
 
 echo "==> Nightly backup (03:15, keeps 14 days)"
