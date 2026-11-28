@@ -105,19 +105,32 @@ body {
   text-size-adjust: 100%;
 }
 
-/* Installed on the home screen: behave like an app, not a web page. */
-@media (display-mode: standalone) {
-  a,
-  img,
-  svg {
+/* Behave like an app, not a web page: no pinch or double-tap zoom, and no
+   pull-to-refresh or swipe navigation. `contain` keeps the native bounce. */
+html {
+  touch-action: pan-x pan-y;
+  overscroll-behavior: contain;
+}
+
+img {
+  -webkit-user-drag: none;
+}
+
+/* On a phone, or installed: no text selection, magnifier or link previews
+   on long press, except where the user types. */
+@media (pointer: coarse), (display-mode: standalone) {
+  body {
+    -webkit-user-select: none;
+    user-select: none;
     -webkit-touch-callout: none;
   }
 
-  .topbar,
-  .dock,
-  .brand {
-    -webkit-user-select: none;
-    user-select: none;
+  input,
+  textarea,
+  [contenteditable] {
+    -webkit-user-select: text;
+    user-select: text;
+    -webkit-touch-callout: default;
   }
 }
 
@@ -437,7 +450,13 @@ button {
   border-color: transparent;
 }
 
-.btn-ghost:hover {
+@media (hover: hover) {
+  .btn-ghost:hover {
+    background: var(--surface-2);
+  }
+}
+
+.btn-ghost:active {
   background: var(--surface-2);
 }
 
@@ -470,7 +489,13 @@ button {
   transition: background 0.2s;
 }
 
-.icon-btn:hover {
+@media (hover: hover) {
+  .icon-btn:hover {
+    background: var(--surface-2);
+  }
+}
+
+.icon-btn:active {
   background: var(--surface-2);
 }
 
@@ -1027,7 +1052,13 @@ button {
   cursor: pointer;
 }
 
-.menu-item:hover:not(:disabled) {
+@media (hover: hover) {
+  .menu-item:hover:not(:disabled) {
+    background: var(--surface-2);
+  }
+}
+
+.menu-item:active:not(:disabled) {
   background: var(--surface-2);
 }
 
@@ -2363,6 +2394,7 @@ input.big {
 /* ------------------------------------------------------------------ Dialog, toasts */
 
 .dialog {
+  overscroll-behavior: contain;
   border: 0;
   padding: 0;
   width: min(400px, calc(100% - 32px));

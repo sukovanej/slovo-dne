@@ -7,6 +7,7 @@ import Layout from "./components/Layout";
 import Login from "./pages/Login";
 import Logo from "./components/Logo";
 import "./styles.css";
+import "./native";
 
 function App() {
   const me = createMemo(() =>
