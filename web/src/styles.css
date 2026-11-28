@@ -1082,6 +1082,20 @@ textarea {
     background 0.15s;
 }
 
+/* iOS Safari gives date inputs a native intrinsic width that ignores
+   width: 100% and pushes them past the card edge. */
+input[type="date"] {
+  -webkit-appearance: none;
+  appearance: none;
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+}
+
+input[type="date"]::-webkit-date-and-time-value {
+  text-align: left;
+}
+
 input:focus,
 textarea:focus {
   outline: none;
