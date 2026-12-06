@@ -23,9 +23,22 @@ export const FLAG: Record<Lang | "cs", string> = {
 
 export const other = (l: Lang): Lang => (l === "de" ? "es" : "de");
 
-/** Today in Prague as YYYY-MM-DD. */
+/** Hour (Prague wall clock) at which a new day starts. Matches DAY_START_HOUR on the server. */
+const DAY_START_HOUR = 2;
+
+/** Today in Prague as YYYY-MM-DD. Until 2:00 it is still yesterday. */
 export function todayIso(): string {
-  return new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Prague" }).format(new Date());
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Europe/Prague",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(new Date());
+  const get = (t: string) => parts.find((p) => p.type === t)!.value;
+  const date = `${get("year")}-${get("month")}-${get("day")}`;
+  return Number(get("hour")) < DAY_START_HOUR ? addDays(date, -1) : date;
 }
 
 function parseIso(iso: string): Date {

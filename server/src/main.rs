@@ -42,9 +42,17 @@ pub struct AppState {
     pub image_slots: Arc<tokio::sync::Semaphore>,
 }
 
-/// Today's date in Prague, where both users live.
+/// Hour (Prague wall clock) at which a new day starts. A quiz played before 2:00 still counts for the day before.
+pub const DAY_START_HOUR: i64 = 2;
+
+/// Today's date in Prague, where both users live. The day turns over at `DAY_START_HOUR`, not midnight.
 pub fn today() -> NaiveDate {
-    chrono::Utc::now().with_timezone(&chrono_tz::Europe::Prague).date_naive()
+    day_of(chrono::Utc::now().with_timezone(&chrono_tz::Europe::Prague).naive_local())
+}
+
+/// The day a Prague wall-clock time belongs to.
+fn day_of(local: chrono::NaiveDateTime) -> NaiveDate {
+    (local - chrono::Duration::hours(DAY_START_HOUR)).date()
 }
 
 #[derive(RustEmbed)]
@@ -223,5 +231,24 @@ async fn static_file(uri: Uri) -> Response {
             .body(Body::from(index.data.into_owned()))
             .unwrap(),
         None => (StatusCode::NOT_FOUND, "frontend not built (run `mise run build:web`)").into_response(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(day: u32, h: u32, m: u32) -> chrono::NaiveDateTime {
+        NaiveDate::from_ymd_opt(2026, 12, day).unwrap().and_hms_opt(h, m, 0).unwrap()
+    }
+
+    #[test]
+    fn day_turns_over_at_two() {
+        let d = |day| NaiveDate::from_ymd_opt(2026, 12, day).unwrap();
+        assert_eq!(day_of(at(6, 0, 28)), d(5), "just after midnight still counts for yesterday");
+        assert_eq!(day_of(at(6, 1, 59)), d(5));
+        assert_eq!(day_of(at(6, 2, 0)), d(6));
+        assert_eq!(day_of(at(5, 23, 59)), d(5));
+        assert_eq!(day_of(at(6, 12, 0)), d(6));
     }
 }

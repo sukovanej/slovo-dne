@@ -75,7 +75,7 @@ Logs: `mise run logs`. Backups land in `/var/backups/slovo` on the server (the d
 
 ## How the quiz picks questions
 
-Each word yields two possible questions, one in each direction. Up to 10 are drawn without repeats, weighted toward words from the last few days and words you missed recently. Wrong options come from your other words first. When there aren't enough, the 4 AI-generated distractors stored with each word fill the gap. Only the first attempt each day counts. A skipped day shows as a gap in the chart and resets the streak.
+Each word yields two possible questions, one in each direction. Up to 10 are drawn without repeats, weighted toward words from the last few days and words you missed recently. Wrong options come from your other words first. When there aren't enough, the 4 AI-generated distractors stored with each word fill the gap. Only the first attempt each day counts. A day runs until 2:00 the next night (Prague time), so a quiz played just after midnight still counts for the day before. A skipped day shows as a gap in the chart and resets the streak.
 
 ## Background jobs
 
