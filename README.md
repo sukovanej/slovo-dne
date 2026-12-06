@@ -6,7 +6,7 @@ A private web app for two people who teach each other one word a day. Bob learns
 - Frontend: Solid 2 with `@solidjs/router` 2 on plain Vite.
 - AI: the Claude Code CLI (`claude -p --model haiku`) with a token from `claude setup-token`. Setting `AI_BACKEND=api` switches to a Console API key.
 - Images: the Codex CLI (`codex exec` with its built-in image generation) on your ChatGPT subscription. The server resizes each picture to a JPEG in `DATA_DIR/images`.
-- Tooling: [mise](https://mise.jdx.dev) installs Rust, Node, pnpm, zig and cargo-zigbuild, and runs every task.
+- Tooling: [mise](https://mise.jdx.dev) installs Rust, Node, pnpm, zig, cargo-zigbuild and sccache, and runs every task. Cargo builds go through sccache, so worktrees reuse compiled dependencies.
 
 ## Local development
 

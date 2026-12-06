@@ -1,5 +1,5 @@
-minimumReleaseAgeExclude:
-  - '@solidjs/signals@2.0.1'
-  - '@solidjs/web@2.0.1'
-  - solid-js@2.0.1
-  - '@solidjs/vite-plugin@3.0.1'
+permissions:
+  '@solidjs/web':
+    skills: true
+  solid-js:
+    skills: true

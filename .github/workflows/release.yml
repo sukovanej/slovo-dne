@@ -18,10 +18,13 @@ jobs:
   release:
     runs-on: ubuntu-24.04
     environment: production
+    env:
+      # rust-cache already caches server/target, and sccache's local cache would not survive the run.
+      RUSTC_WRAPPER: ""
     steps:
       - uses: actions/checkout@v7.0.1
       - run: touch .env
-      - uses: jdx/mise-action@v5.2.10
+      - uses: jdx/mise-action@v5.5.0
       - uses: Swatinem/rust-cache@v2.9.3
         with:
           workspaces: server
