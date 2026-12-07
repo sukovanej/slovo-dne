@@ -53,7 +53,8 @@ const SYSTEM: &str = "You are a careful lexicographer helping a Czech couple lea
 One of them learns German, the other Spanish, and both speak Czech natively. \
 Always write German nouns with their definite article (der/die/das) and Spanish nouns with el/la. \
 Use standard spelling with correct diacritics (ä ö ü ß, á é í ó ú ñ ü, and Czech diacritics). \
-Prefer common, everyday usage. Answer only with the requested JSON.";
+Prefer common, everyday usage. Every note or explanation you write is in Czech, never in German \
+or Spanish, because the reader is Czech. Answer only with the requested JSON.";
 
 impl Ai {
     pub fn new(backend: AiBackend, http: reqwest::Client, workdir: PathBuf) -> Self {
@@ -71,14 +72,16 @@ impl Ai {
         let prompt = format!(
             "Czech term: \"{cs}\"{hint}\n\n\
              Give up to 3 German and up to 3 Spanish translations, best first. \
-             Include the article for nouns. For each, add a short note in Czech (max 8 words) \
+             Include the article for nouns. For each, add a short note (max 8 words) \
              saying when that option fits, e.g. register, region or nuance. \
+             Write every note in Czech, also for the German and Spanish options, \
+             e.g. \"hovorově, hlavně v Latinské Americe\". \
              If the term is a phrase or interjection, give natural equivalent phrases. \
              Also give image_prompt: one English sentence describing a simple, concrete scene that \
              makes the meaning obvious to an illustrator, even for abstract words (e.g. for \"deal\": \
              two people shaking hands over a table). No text or letters in the scene."
         );
-        let shape = r#"{"de":[{"term":"","note":""}],"es":[{"term":"","note":""}],"image_prompt":""}"#;
+        let shape = r#"{"de":[{"term":"","note":"(česky)"}],"es":[{"term":"","note":"(česky)"}],"image_prompt":""}"#;
         let schema = json!({
             "type": "object",
             "properties": {
@@ -271,7 +274,10 @@ fn candidates_schema() -> Value {
         "type": "array",
         "items": {
             "type": "object",
-            "properties": { "term": { "type": "string" }, "note": { "type": "string" } },
+            "properties": {
+                "term": { "type": "string" },
+                "note": { "type": "string", "description": "Short note in Czech, never German or Spanish" }
+            },
             "required": ["term", "note"],
             "additionalProperties": false
         }
