@@ -21,6 +21,8 @@ export default function AddWord() {
   const [suggestions, setSuggestions] = createSignal<Suggestions | null>(null);
   /** The Czech term the suggestions (and their picture brief) were made for. */
   const [suggestedFor, setSuggestedFor] = createSignal("");
+  /** The picture brief as the user typed it; null until they touch the field. */
+  const [ownPrompt, setOwnPrompt] = createSignal<string | null>(null);
   const [suggesting, setSuggesting] = createSignal(false);
   const [saving, setSaving] = createSignal(false);
 
@@ -28,6 +30,9 @@ export default function AddWord() {
   const setters: Record<Lang, (v: string) => void> = { de: setDe, es: setEs };
   const values: Record<Lang, () => string> = { de, es };
   const showTranslations = () => manual() || suggestions() !== null;
+  // The AI brief describes the word it was suggested for; a changed word gets a fresh one.
+  const imagePrompt = () =>
+    ownPrompt() ?? (suggestedFor() === cs().trim() ? (suggestions()?.image_prompt ?? "") : "");
 
   const suggest = async (e: Event) => {
     e.preventDefault();
@@ -54,8 +59,7 @@ export default function AddWord() {
         cs: cs().trim(),
         de: de().trim(),
         es: es().trim(),
-        // The brief describes the word it was suggested for; a changed word gets a fresh one.
-        image_prompt: suggestedFor() === cs().trim() ? suggestions()?.image_prompt : undefined,
+        image_prompt: imagePrompt().trim() || undefined,
       });
       toast("Uloženo. Věty a obrázek se připravují.", "success");
       navigate(`/slova/${w.id}`);
@@ -186,6 +190,19 @@ export default function AddWord() {
               </div>
             )}
           </For>
+          <label class="field">
+            <span class="field-label">
+              <Icon name="image" size={16} />
+              Co nakreslit
+            </span>
+            <textarea
+              rows={3}
+              value={imagePrompt()}
+              onInput={(e) => setOwnPrompt(e.currentTarget.value)}
+              placeholder="např. dva lidé snídají na balkoně"
+            />
+            <span class="field-hint">Když to necháš prázdné, obrázek vznikne podle slova.</span>
+          </label>
           <button class="btn btn-primary btn-lg btn-wide" type="button" disabled={!canSave()} onClick={save}>
             <Show when={saving()} fallback={<Icon name="check" />}>
               <Spinner />

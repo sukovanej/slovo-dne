@@ -178,6 +178,7 @@ struct WordTexts {
     de: String,
     es: String,
     image_prompt: String,
+    image_instructions: String,
     image_file: Option<String>,
 }
 
@@ -187,7 +188,7 @@ fn word_texts(state: &AppState, id: i64) -> Result<Option<WordTexts>> {
         .db
         .conn()
         .query_row(
-            "SELECT cs, de, es, image_prompt, image_file FROM words WHERE id = ?1",
+            "SELECT cs, de, es, image_prompt, image_instructions, image_file FROM words WHERE id = ?1",
             [id],
             |r| {
                 Ok(WordTexts {
@@ -195,7 +196,8 @@ fn word_texts(state: &AppState, id: i64) -> Result<Option<WordTexts>> {
                     de: r.get(1)?,
                     es: r.get(2)?,
                     image_prompt: r.get(3)?,
-                    image_file: r.get(4)?,
+                    image_instructions: r.get(4)?,
+                    image_file: r.get(5)?,
                 })
             },
         )
@@ -229,7 +231,7 @@ async fn run_image(state: AppState, id: i64) -> Result<()> {
     let Some(w) = word_texts(&state, id)? else { return Ok(()) };
     let started = std::time::Instant::now();
     let subject = images::subject(&w.image_prompt, &w.cs, &w.de, &w.es);
-    let file = images::generate(&state.cfg.images, &state.cfg.data_dir, id, &subject).await?;
+    let file = images::generate(&state.cfg.images, &state.cfg.data_dir, id, &subject, &w.image_instructions).await?;
     // Re-read the old file now: it may have changed while we were drawing.
     let old = match word_texts(&state, id) {
         Ok(Some(w)) => w.image_file,

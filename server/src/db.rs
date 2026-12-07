@@ -75,6 +75,10 @@ ALTER TABLE words ADD COLUMN examples_status TEXT NOT NULL DEFAULT 'done';
 ALTER TABLE words ADD COLUMN image_status TEXT NOT NULL DEFAULT 'none';
 ALTER TABLE words ADD COLUMN image_prompt TEXT NOT NULL DEFAULT '';
 UPDATE words SET image_status = 'done' WHERE image_file IS NOT NULL;
+"#,
+// Extra wishes for the next drawing ("make it winter"), kept so a retry or a restart reuses them.
+r#"
+ALTER TABLE words ADD COLUMN image_instructions TEXT NOT NULL DEFAULT '';
 "#];
 
 impl Db {

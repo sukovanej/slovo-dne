@@ -3,6 +3,7 @@ import { useNavigate, useParams } from "@solidjs/router";
 import { api, type Example, type Lang, type WordDetail as Word } from "../api";
 import Cover from "../components/Cover";
 import Icon from "../components/Icon";
+import RedrawDialog, { type RedrawRequest } from "../components/RedrawDialog";
 import { confirmDialog, LangPill, Menu, Spinner, toast } from "../components/ui";
 import { formatDate, LANG_NAME, MeContext, other, todayIso } from "../lib";
 
@@ -22,6 +23,7 @@ export default function WordDetail() {
   const [word, setWord] = createSignal<Word>(() => api.word(Number(params.id)));
   const [saving, setSaving] = createSignal(false);
   const [editing, setEditing] = createSignal(false);
+  const [redrawing, setRedrawing] = createSignal(false);
   const [draft, setDraft] = createStore<Draft>({
     date: "",
     cs: "",
@@ -63,7 +65,11 @@ export default function WordDetail() {
     }
   };
 
-  const redraw = () => act(() => api.nextImage(word().id));
+  const redraw = () => setRedrawing(true);
+  const closeRedraw = (req: RedrawRequest | null) => {
+    setRedrawing(false);
+    if (req) act(() => api.nextImage(word().id, req));
+  };
   const rewrite = () => act(() => api.regenerate(word().id));
 
   /** The sentences as they were when editing started, to tell whether the user changed them. */
@@ -253,6 +259,13 @@ export default function WordDetail() {
             </Show>
           </Show>
         </div>
+        <Show when={redrawing()}>
+          <RedrawDialog
+            prompt={word().image_prompt}
+            instructions={word().image_instructions}
+            onClose={closeRedraw}
+          />
+        </Show>
 
         <div class="word-heading">
           <p class="word-meta">

@@ -60,6 +60,10 @@ pub struct WordDetail {
     image_url: Option<String>,
     /// none | pending | done | failed
     image_status: String,
+    /// What to draw. Empty means a scene built from the word itself.
+    image_prompt: String,
+    /// The extra wishes the last drawing was asked with.
+    image_instructions: String,
     created_by: Option<String>,
 }
 
@@ -85,7 +89,7 @@ pub fn load(conn: &Connection, id: i64) -> AppResult<WordDetail> {
     let row = conn
         .query_row(
             "SELECT w.id, w.date, w.cs, w.de, w.es, w.examples_de, w.examples_es, w.examples_status,
-                    w.image_file, w.image_status, u.name
+                    w.image_file, w.image_status, u.name, w.image_prompt, w.image_instructions
              FROM words w LEFT JOIN users u ON u.id = w.created_by WHERE w.id = ?1",
             [id],
             |r| {
@@ -101,6 +105,8 @@ pub fn load(conn: &Connection, id: i64) -> AppResult<WordDetail> {
                         examples_status: r.get(7)?,
                         image_url: image_url(r.get(8)?),
                         image_status: r.get(9)?,
+                        image_prompt: r.get(11)?,
+                        image_instructions: r.get(12)?,
                         created_by: r.get(10)?,
                     },
                     r.get::<_, String>(5)?,
@@ -186,6 +192,16 @@ fn clean(s: &str, field: &str) -> AppResult<String> {
     Ok(t.to_string())
 }
 
+const IMAGE_TEXT_MAX: usize = 600;
+
+fn image_text(s: &str, field: &str) -> AppResult<String> {
+    let t = s.trim();
+    if t.chars().count() > IMAGE_TEXT_MAX {
+        return Err(AppError::BadRequest(format!("{field} může mít nejvýš {IMAGE_TEXT_MAX} znaků.")));
+    }
+    Ok(t.to_string())
+}
+
 fn parse_date(s: &str) -> AppResult<NaiveDate> {
     let d = NaiveDate::parse_from_str(s, "%Y-%m-%d")
         .map_err(|_| AppError::BadRequest("Neplatné datum.".into()))?;
@@ -212,7 +228,7 @@ async fn create(
 ) -> AppResult<Json<WordDetail>> {
     let date = parse_date(&req.date)?.to_string();
     let (cs, de, es) = (clean(&req.cs, "čeština")?, clean(&req.de, "němčina")?, clean(&req.es, "španělština")?);
-    let prompt = req.image_prompt.as_deref().map(str::trim).unwrap_or_default().to_string();
+    let prompt = image_text(req.image_prompt.as_deref().unwrap_or_default(), "Popis obrázku")?;
     let id = {
         let conn = state.db.conn();
         let now = db::now();
@@ -321,12 +337,34 @@ async fn regenerate(
     Ok(Json(load(&state.db.conn(), id)?))
 }
 
+#[derive(Deserialize, Default)]
+struct NextImageRequest {
+    /// Replaces the stored description of what to draw; absent leaves it as it is.
+    #[serde(default)]
+    prompt: Option<String>,
+    /// Extra wishes for this drawing; absent or empty means none.
+    #[serde(default)]
+    instructions: Option<String>,
+}
+
 async fn next_image(
     _user: CurrentUser,
     State(state): State<AppState>,
     Path(id): Path<i64>,
+    Json(req): Json<NextImageRequest>,
 ) -> AppResult<Json<WordDetail>> {
-    load(&state.db.conn(), id)?;
+    let instructions = image_text(req.instructions.as_deref().unwrap_or_default(), "Pokyny")?;
+    let prompt = req.prompt.as_deref().map(|p| image_text(p, "Popis obrázku")).transpose()?;
+    {
+        let conn = state.db.conn();
+        load(&conn, id)?;
+        // A drawing in progress already read its texts; changing them now would mislabel it.
+        conn.execute(
+            "UPDATE words SET image_instructions = ?2, image_prompt = COALESCE(?3, image_prompt)
+             WHERE id = ?1 AND image_status != 'pending'",
+            (id, &instructions, &prompt),
+        )?;
+    }
     jobs::start_image(&state, id)?;
     Ok(Json(load(&state.db.conn(), id)?))
 }

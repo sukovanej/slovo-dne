@@ -63,9 +63,18 @@ pub fn subject(image_prompt: &str, cs: &str, de: &str, es: &str) -> String {
 }
 
 /// Generates an illustration and stores it. Returns the file name inside the images dir.
-pub async fn generate(backend: &ImageBackend, data_dir: &Path, word_id: i64, subject: &str) -> Result<String> {
+/// `instructions` are the user's extra wishes; they win over the default style.
+pub async fn generate(
+    backend: &ImageBackend,
+    data_dir: &Path,
+    word_id: i64,
+    subject: &str,
+    instructions: &str,
+) -> Result<String> {
     let png = match backend {
-        ImageBackend::Codex { bin, home } => codex_generate(bin, home, data_dir, subject).await?,
+        ImageBackend::Codex { bin, home } => {
+            codex_generate(bin, home, data_dir, &prompt(subject, instructions)).await?
+        }
         ImageBackend::Mock => mock_png(word_id)?,
         ImageBackend::None => bail!("image generation is turned off (IMAGE_BACKEND=none)"),
     };
@@ -76,6 +85,18 @@ pub async fn generate(backend: &ImageBackend, data_dir: &Path, word_id: i64, sub
     let name = format!("{word_id}-{suffix:08x}.jpg");
     tokio::fs::write(dir.join(&name), jpeg).await?;
     Ok(name)
+}
+
+fn prompt(subject: &str, instructions: &str) -> String {
+    let instructions = instructions.trim();
+    if instructions.is_empty() {
+        format!("Image: {subject}. Style: {STYLE}")
+    } else {
+        format!(
+            "Image: {subject}. Style: {STYLE} Extra instructions from the user, which take priority \
+             over the style above (they may be in Czech): {instructions}"
+        )
+    }
 }
 
 pub async fn remove(data_dir: &Path, file: &str) {
@@ -111,13 +132,12 @@ async fn sweep_codex_outputs(home: &Path) {
     }
 }
 
-async fn codex_generate(bin: &str, home: &Path, data_dir: &Path, subject: &str) -> Result<Vec<u8>> {
+async fn codex_generate(bin: &str, home: &Path, data_dir: &Path, prompt: &str) -> Result<Vec<u8>> {
     sweep_codex_outputs(home).await;
     let workdir = data_dir.join("ai-workdir");
     tokio::fs::create_dir_all(&workdir).await?;
     let instructions = workdir.join("illustrator.md");
     tokio::fs::write(&instructions, INSTRUCTIONS).await?;
-    let prompt = format!("Image: {subject}. Style: {STYLE}");
     let mut cmd = Command::new(bin);
     cmd.current_dir(&workdir)
         .env("CODEX_HOME", home)
@@ -133,7 +153,7 @@ async fn codex_generate(bin: &str, home: &Path, data_dir: &Path, subject: &str) 
         .args(["--sandbox", "read-only"])
         .arg("--json")
         .arg("--")
-        .arg(&prompt)
+        .arg(prompt)
         .stdin(Stdio::null())
         .kill_on_drop(true)
         .output();
@@ -230,5 +250,13 @@ mod tests {
     fn subject_falls_back_to_the_word() {
         assert!(subject("", "pátek", "der Freitag", "el viernes").contains("pátek"));
         assert_eq!(subject(" two people ", "a", "b", "c"), "two people");
+    }
+
+    #[test]
+    fn instructions_come_after_the_style() {
+        assert!(!prompt("a cat", " ").contains("Extra instructions"));
+        let p = prompt("a cat", "v zimě");
+        assert!(p.starts_with("Image: a cat."));
+        assert!(p.ends_with("v zimě"));
     }
 }

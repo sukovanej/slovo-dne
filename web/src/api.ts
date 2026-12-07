@@ -34,6 +34,10 @@ export interface WordDetail extends WordSummary {
   examples_de: Example[];
   examples_es: Example[];
   examples_status: JobStatus;
+  /** What to draw; empty means a scene built from the word itself. */
+  image_prompt: string;
+  /** The extra wishes the last drawing was asked with. */
+  image_instructions: string;
   created_by: string | null;
 }
 
@@ -166,7 +170,8 @@ export const api = {
   ) => request<WordDetail>("PUT", `/api/words/${id}`, w),
   deleteWord: (id: number) => request<{ ok: boolean }>("DELETE", `/api/words/${id}`),
   regenerate: (id: number) => request<WordDetail>("POST", `/api/words/${id}/regenerate`),
-  nextImage: (id: number) => request<WordDetail>("POST", `/api/words/${id}/image/next`),
+  nextImage: (id: number, opts: { prompt?: string; instructions?: string } = {}) =>
+    request<WordDetail>("POST", `/api/words/${id}/image/next`, opts),
   quiz: () => request<QuizState>("GET", "/api/quiz"),
   startQuiz: () => request<QuizState>("POST", "/api/quiz/start"),
   answer: (attemptId: number | null, index: number, choice: number) =>
