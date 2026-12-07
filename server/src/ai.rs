@@ -51,7 +51,8 @@ pub struct Ai {
 
 const SYSTEM: &str = "You are a careful lexicographer helping a Czech couple learn German and Spanish. \
 One of them learns German, the other Spanish, and both speak Czech natively. \
-Always write German nouns with their definite article (der/die/das) and Spanish nouns with el/la. \
+Always write German nouns with their definite article (der/die/das) and Spanish nouns with el/la, \
+article first, as in \"der Schnupfen\" or \"el resfriado\", never \"Schnupfen (der)\". \
 Use standard spelling with correct diacritics (ä ö ü ß, á é í ó ú ñ ü, and Czech diacritics). \
 Prefer common, everyday usage. Every note or explanation you write is in Czech, never in German \
 or Spanish, because the reader is Czech. Answer only with the requested JSON.";
@@ -72,7 +73,7 @@ impl Ai {
         let prompt = format!(
             "Czech term: \"{cs}\"{hint}\n\n\
              Give up to 3 German and up to 3 Spanish translations, best first. \
-             Include the article for nouns. For each, add a short note (max 8 words) \
+             Put the article before nouns (\"der Schnupfen\", \"el resfriado\"). For each, add a short note (max 8 words) \
              saying when that option fits, e.g. register, region or nuance. \
              Write every note in Czech, also for the German and Spanish options, \
              e.g. \"hovorově, hlavně v Latinské Americe\". \
@@ -81,7 +82,7 @@ impl Ai {
              makes the meaning obvious to an illustrator, even for abstract words (e.g. for \"deal\": \
              two people shaking hands over a table). No text or letters in the scene."
         );
-        let shape = r#"{"de":[{"term":"","note":"(česky)"}],"es":[{"term":"","note":"(česky)"}],"image_prompt":""}"#;
+        let shape = r#"{"de":[{"term":"der Schnupfen","note":"běžně, lehká rýma"}],"es":[{"term":"el resfriado","note":"běžně"}],"image_prompt":""}"#;
         let schema = json!({
             "type": "object",
             "properties": {
@@ -92,7 +93,11 @@ impl Ai {
             "required": ["de", "es", "image_prompt"],
             "additionalProperties": false
         });
-        self.run(&prompt, shape, schema).await
+        let mut s: Suggestions = self.run(&prompt, shape, schema).await?;
+        for c in s.de.iter_mut().chain(s.es.iter_mut()) {
+            c.term = article_first(&c.term);
+        }
+        Ok(s)
     }
 
     pub async fn enrich(&self, cs: &str, de: &str, es: &str) -> Result<Enrichment> {
@@ -133,7 +138,11 @@ impl Ai {
                          "distractors_de", "distractors_es"],
             "additionalProperties": false
         });
-        self.run(&prompt, shape, schema).await
+        let mut e: Enrichment = self.run(&prompt, shape, schema).await?;
+        for d in e.distractors_de.iter_mut().chain(e.distractors_es.iter_mut()) {
+            *d = article_first(d);
+        }
+        Ok(e)
     }
 
     /// `shape` is a compact JSON example of the expected answer; `schema` is the strict version.
@@ -284,6 +293,19 @@ fn candidates_schema() -> Value {
     })
 }
 
+/// Moves a trailing article to the front: "Schnupfen (der)" -> "der Schnupfen".
+fn article_first(term: &str) -> String {
+    const ARTICLES: &[&str] = &["der", "die", "das", "el", "la", "los", "las"];
+    let t = term.trim();
+    if let Some((word, rest)) = t.rsplit_once(" (")
+        && let Some(article) = rest.strip_suffix(')')
+        && ARTICLES.contains(&article.trim())
+    {
+        return format!("{} {}", article.trim(), word.trim());
+    }
+    t.to_string()
+}
+
 /// Accepts plain JSON or JSON wrapped in a ```json fence.
 fn parse_json_text(text: &str) -> Result<Value> {
     let t = text.trim();
@@ -341,6 +363,14 @@ mod tests {
         assert_eq!(v["a"], 1);
         let v = parse_json_text(" {\"a\": 2} ").unwrap();
         assert_eq!(v["a"], 2);
+    }
+
+    #[test]
+    fn moves_trailing_article_to_front() {
+        assert_eq!(article_first("Schnupfen (der)"), "der Schnupfen");
+        assert_eq!(article_first("resfriado (el)"), "el resfriado");
+        assert_eq!(article_first("der Schnupfen"), "der Schnupfen");
+        assert_eq!(article_first("Guten Tag (formell)"), "Guten Tag (formell)");
     }
 
     #[test]
