@@ -2,7 +2,14 @@ use axum::{extract::State, routing::get, Json, Router};
 use chrono::{Duration, NaiveDate};
 use serde::Serialize;
 
-use crate::{auth::CurrentUser, config::Lang, error::AppResult, today, AppState};
+use crate::{
+    auth::CurrentUser,
+    config::Lang,
+    error::AppResult,
+    grammar::{GermanGender, Grammar, SpanishGender, Term},
+    words::terms,
+    today, AppState,
+};
 
 pub fn routes() -> Router<AppState> {
     Router::new().route("/api/stats", get(stats))
@@ -36,7 +43,8 @@ struct UserStats {
 struct HardWord {
     word_id: i64,
     cs: String,
-    target: String,
+    de: Term<GermanGender>,
+    es: Term<SpanishGender>,
     misses: i64,
     attempts: i64,
 }
@@ -92,7 +100,7 @@ async fn stats(user: CurrentUser, State(state): State<AppState>) -> AppResult<Js
              WHERE user_id = ?1 AND finished_at IS NOT NULL ORDER BY date",
         )?;
     let mut hard_stmt = conn.prepare(
-        "SELECT w.id, w.cs, w.de, w.es, SUM(a.correct = 0) AS misses, COUNT(*) AS attempts
+        "SELECT w.id, w.cs, w.de, w.es, SUM(a.correct = 0) AS misses, COUNT(*) AS attempts, w.grammar
          FROM quiz_answers a JOIN words w ON w.id = a.word_id
          WHERE a.user_id = ?1
          GROUP BY w.id HAVING misses > 0
@@ -104,11 +112,13 @@ async fn stats(user: CurrentUser, State(state): State<AppState>) -> AppResult<Js
         let learning = Lang::parse(&learning).unwrap_or(Lang::De);
         let hardest: Vec<HardWord> = hard_stmt
             .query_map([id], |r| {
-                let (de, es): (String, String) = (r.get(2)?, r.get(3)?);
+                let grammar: Option<Grammar> = r.get(6)?;
+                let (de, es) = terms(grammar.as_ref(), &r.get::<_, String>(2)?, &r.get::<_, String>(3)?);
                 Ok(HardWord {
                     word_id: r.get(0)?,
                     cs: r.get(1)?,
-                    target: if learning == Lang::De { de } else { es },
+                    de,
+                    es,
                     misses: r.get(4)?,
                     attempts: r.get(5)?,
                 })

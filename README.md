@@ -75,14 +75,26 @@ Logs: `mise run logs`. Backups land in `/var/backups/slovo` on the server (the d
 
 ## How the quiz picks questions
 
-Each word yields two possible questions, one in each direction. Up to 10 are drawn without repeats, weighted toward words from the last few days and words you missed recently. Wrong options come from your other words first. When there aren't enough, the 4 AI-generated distractors stored with each word fill the gap. Only the first attempt each day counts. A day runs until 2:00 the next night (Prague time), so a quiz played just after midnight still counts for the day before. A skipped day shows as a gap in the chart and resets the streak.
+Each word yields two possible questions, one in each direction. A word with grammar to ask about adds a grammar question:
+
+- a German noun without its article: pick der, die or das. Spanish nouns get none, because el or la is a coin toss.
+- a verb form for a given person and tense ("wir … (gehen)"). For a German perfect, one wrong option uses the other auxiliary ("habe gegangen" for "bin gegangen").
+- a German adjective's comparative or superlative, against "mehr müde" and "am meisten müde".
+- the Spanish adjective form that agrees with a noun ("unas chicas … (cansado)"), for adjectives with four different forms.
+- the case a German preposition takes.
+- the word order after a German conjunction ("weil ich heute müde bin" or "weil ich bin heute müde").
+ Up to 10 questions are drawn without repeats, weighted toward words from the last few days and words you missed recently. A grammar question is the only one about its word in that quiz, since a translation would give its answer away. With a third possible question, these words come up a little more often than others.
+
+Wrong translation options come from your other words of the same class first, then the 4 AI-generated distractors stored with each word, then any other word. Wrong verb forms are the other persons' forms, then forms of the other tense. Only the first attempt each day counts. A day runs until 2:00 the next night (Prague time), so a quiz played just after midnight still counts for the day before. A skipped day shows as a gap in the chart and resets the streak.
 
 ## Background jobs
 
 Saving a word returns immediately. Two jobs then run on the server:
 
-- Examples: Haiku writes 3 German and 3 Spanish sentences plus the quiz distractors. This takes about 3 to 5 s.
+- Examples: Haiku writes 3 German and 3 Spanish sentences, the quiz distractors and the word's grammar. This takes about 3 to 5 s.
 - Illustration: Codex draws a picture from a brief that Haiku wrote during the suggestion step. This takes about 30 to 50 s. Only one drawing runs at a time.
+
+Every word has one of the ten Czech word classes (noun, verb, adjective, adverb, pronoun, numeral, preposition, conjunction, particle, interjection) or is a phrase, for expressions of several words ("Guten Appetit"). The suggestion step proposes one. A class you click stays, until the Czech word changes; otherwise the AI decides it again whenever the word changes. The `grammar` column holds the class and its grammar as one JSON value, so they can't disagree: `{"noun":{"de":"masculine","es":"feminine"}}`, `{"verb":{"de":{"present":{"first_singular":"gehe",…},"past":{…},"perfect":{…}},"es":{…}}}`, `{"adjective":{"de":{"comparative":"müder","superlative":"am müdesten"},"es":{"masculine_singular":"cansado",…}}}`, `{"preposition":{"de":"dative"}}`, `{"conjunction":{"de":"verb_last"}}`, or just the class, as in `"adverb"`. NULL means the word isn't classified yet. Once a noun's gender is known, `de` and `es` hold it without its article ("Tisch", "mesa") and the server puts the article back from the gender wherever the word is shown. Only the article you typed sets the gender ("die See" is the sea); the AI's guess just tells apart genders that share an article, like feminine and plural "die". A noun typed without an article ("Deutschland") or with a capitalized one, as in a name ("Der Spiegel"), has no gender. Spanish feminine nouns that take "el" ("el agua") have their own gender, `feminine_with_el`, and Spanish plural-only nouns are `masculine_plural` or `feminine_plural`, for "los" and "las". Verbs store six forms per tense: present, past (Präteritum, pretérito indefinido) and perfect with its auxiliary. Changing the word or its class rewrites the examples and the grammar.
 
 The word page polls every 3 s until both are done. "Nový obrázek" draws a fresh picture. If the server restarts mid-job, it resumes unfinished jobs on startup.
 

@@ -4,6 +4,7 @@ import Cover from "../components/Cover";
 import Icon from "../components/Icon";
 import { LangPill } from "../components/ui";
 import { formatDate, LANG_ACC, MeContext, other, plural, todayIso } from "../lib";
+import { TermText } from "../components/Grammar";
 
 export default function Home() {
   const me = useContext(MeContext);
@@ -49,20 +50,22 @@ export default function Home() {
             <a class="hero-word" href={`/slova/${w().id}`}>
               <Cover
                 id={w().id}
-                text={w()[me.learning]}
+                text={w()[me.learning].word}
                 imageUrl={w().image_url}
                 status={w().image_status}
                 size="hero"
               />
               <div class="hero-body">
                 <span class="eyebrow">Dnešní slovo</span>
-                <span class="hero-target">{w()[me.learning]}</span>
+                <span class="hero-target">
+                  <TermText term={w()[me.learning]} />
+                </span>
                 <span class="hero-cs">{w().cs}</span>
                 <span class="hero-other">
                   <LangPill lang={other(me.learning)} size="sm">
                     {other(me.learning)}
                   </LangPill>
-                  {w()[other(me.learning)]}
+                  <TermText term={w()[other(me.learning)]} />
                 </span>
               </div>
             </a>

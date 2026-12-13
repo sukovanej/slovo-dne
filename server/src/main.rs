@@ -3,6 +3,7 @@ mod auth;
 mod config;
 mod db;
 mod error;
+mod grammar;
 mod images;
 mod jobs;
 mod quiz;

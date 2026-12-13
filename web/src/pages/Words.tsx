@@ -2,7 +2,7 @@ import { createMemo, createSignal, For, Match, onSettled, refresh, Show, Switch,
 import { api, type WordSummary } from "../api";
 import Icon from "../components/Icon";
 import WordCard from "../components/WordCard";
-import { addDays, formatDate, MeContext, plural, todayIso } from "../lib";
+import { addDays, formatDate, MeContext, plural, termText, todayIso } from "../lib";
 
 const fold = (s: string) =>
   s
@@ -45,7 +45,7 @@ export default function Words() {
     const q = fold(query().trim());
     if (q) {
       return words()
-        .filter((w) => [w.cs, w.de, w.es].some((t) => fold(t).includes(q)))
+        .filter((w) => [w.cs, termText(w.de), termText(w.es)].some((t) => fold(t).includes(q)))
         .map((w) => ({ kind: "word", date: w.date, word: w }));
     }
     const list: Item[] = [

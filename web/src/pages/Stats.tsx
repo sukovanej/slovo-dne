@@ -4,6 +4,7 @@ import DailyBars, { type BarSeries } from "../components/DailyBars";
 import Icon from "../components/Icon";
 import { LangPill } from "../components/ui";
 import { addDays, formatDate, LANG_NAME, MeContext, plural } from "../lib";
+import { TermText } from "../components/Grammar";
 
 type User = StatsData["users"][number];
 
@@ -284,7 +285,9 @@ function PersonCard(props: { user: User; today: string }) {
                 <li>
                   <a href={`/slova/${w.word_id}`}>
                     <span class="hard-word">
-                      <strong>{w.target}</strong>
+                      <strong>
+                        <TermText term={w[u().learning]} />
+                      </strong>
                       <span>{w.cs}</span>
                     </span>
                     <span class="miss-chip">

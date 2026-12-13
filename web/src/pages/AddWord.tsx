@@ -1,6 +1,7 @@
 import { createMemo, createSignal, For, Show, untrack } from "solid-js";
 import { useLocation, useNavigate } from "@solidjs/router";
-import { api, type Candidate, type Lang, type Suggestions } from "../api";
+import { api, type Candidate, type Category, type Lang, type Suggestions } from "../api";
+import { CategoryPicker } from "../components/Grammar";
 import Icon from "../components/Icon";
 import { LangPill, Spinner, toast } from "../components/ui";
 import { formatDate, LANG_NAME, todayIso } from "../lib";
@@ -18,6 +19,8 @@ export default function AddWord() {
   const [manual, setManual] = createSignal(false);
   const [de, setDe] = createSignal("");
   const [es, setEs] = createSignal("");
+  /** The class the user picked; null until they touch the picker. */
+  const [ownCategory, setOwnCategory] = createSignal<Category | null>(null);
   const [suggestions, setSuggestions] = createSignal<Suggestions | null>(null);
   /** The Czech term the suggestions (and their picture brief) were made for. */
   const [suggestedFor, setSuggestedFor] = createSignal("");
@@ -33,6 +36,9 @@ export default function AddWord() {
   // The AI brief describes the word it was suggested for; a changed word gets a fresh one.
   const imagePrompt = () =>
     ownPrompt() ?? (suggestedFor() === cs().trim() ? (suggestions()?.image_prompt ?? "") : "");
+  // The picker previews the suggested class, but only a clicked one is sent: otherwise the AI
+  // decides again when it writes the examples.
+  const category = () => ownCategory() ?? (suggestedFor() === cs().trim() ? (suggestions()?.category ?? null) : null);
 
   const suggest = async (e: Event) => {
     e.preventDefault();
@@ -44,6 +50,7 @@ export default function AddWord() {
       setSuggestedFor(cs().trim());
       if (s.de[0]) setDe(s.de[0].term);
       if (s.es[0]) setEs(s.es[0].term);
+      setOwnCategory(null);
     } catch (err) {
       toast((err as Error).message, "error");
     } finally {
@@ -60,6 +67,7 @@ export default function AddWord() {
         de: de().trim(),
         es: es().trim(),
         image_prompt: imagePrompt().trim() || undefined,
+        category: ownCategory() ?? undefined,
       });
       toast("Uloženo. Věty a obrázek se připravují.", "success");
       navigate(`/slova/${w.id}`);
@@ -173,6 +181,13 @@ export default function AddWord() {
         }
       >
         <div class="card form">
+          <div class="field">
+            <span class="field-label">Slovní druh</span>
+            <CategoryPicker value={category()} onChange={setOwnCategory} />
+            <Show when={!ownCategory()}>
+              <span class="field-hint">Když nevybereš, určí ho AI.</span>
+            </Show>
+          </div>
           <For each={["de", "es"] as Lang[]}>
             {(lang) => (
               <div class="field">

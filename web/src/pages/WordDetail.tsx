@@ -1,17 +1,32 @@
 import { createSignal, createStore, For, Match, onSettled, Show, snapshot, Switch, useContext } from "solid-js";
 import { useNavigate, useParams } from "@solidjs/router";
-import { api, type Example, type Lang, type WordDetail as Word } from "../api";
+import { api, type Category, type Example, type Lang, type WordDetail as Word } from "../api";
 import Cover from "../components/Cover";
+import { CategoryPicker, ConjugationCard, FormsCard, GenderTag, TermText } from "../components/Grammar";
 import Icon from "../components/Icon";
 import RedrawDialog, { type RedrawRequest } from "../components/RedrawDialog";
 import { confirmDialog, LangPill, Menu, Spinner, toast } from "../components/ui";
-import { formatDate, LANG_NAME, MeContext, other, todayIso } from "../lib";
+import {
+  CATEGORY_NAME,
+  conjugationOf,
+  adjectiveForms,
+  germanUsage,
+  formatDate,
+  LANG_NAME,
+  MeContext,
+  other,
+  termText,
+  categoryOf,
+  todayIso,
+} from "../lib";
 
 type Draft = {
   date: string;
   cs: string;
   de: string;
   es: string;
+  /** A class the user clicked in this edit; null leaves the class to the server. */
+  ownCategory: Category | null;
   examples_de: Example[];
   examples_es: Example[];
 };
@@ -29,6 +44,7 @@ export default function WordDetail() {
     cs: "",
     de: "",
     es: "",
+    ownCategory: null,
     examples_de: [],
     examples_es: [],
   });
@@ -81,8 +97,9 @@ export default function WordDetail() {
     setDraft((d) => {
       d.date = w.date;
       d.cs = w.cs;
-      d.de = w.de;
-      d.es = w.es;
+      d.de = termText(w.de);
+      d.es = termText(w.es);
+      d.ownCategory = null;
       d.examples_de = w.examples_de.map((e) => ({ ...e }));
       d.examples_es = w.examples_es.map((e) => ({ ...e }));
     });
@@ -100,6 +117,8 @@ export default function WordDetail() {
           cs: d.cs,
           de: d.de,
           es: d.es,
+          // Only a class the user clicked counts as chosen.
+          ...(d.ownCategory ? { category: d.ownCategory } : {}),
           // Only send sentences the user actually touched; otherwise a job's fresh ones stay.
           ...(examplesEdited ? { examples_de: d.examples_de, examples_es: d.examples_es } : {}),
         }),
@@ -132,6 +151,33 @@ export default function WordDetail() {
 
   const langs = (): Lang[] => [me.learning, other(me.learning)];
 
+  // The learned language's table sits right under the word, the other one below the examples.
+  /** The verb's conjugation or the adjective's forms in one language. */
+  const forms = (lang: Lang) => {
+    const adjective = () => adjectiveForms(word().grammar, lang, word()[lang].word);
+    return (
+      <>
+        <Show when={conjugationOf(word().grammar, lang)}>
+          {(c) => <ConjugationCard lang={lang} verb={word()[lang].word} conjugation={c()} stale={writing()} />}
+        </Show>
+        <Show when={adjective().length > 0}>
+          <FormsCard
+            lang={lang}
+            title={lang === "de" ? "Stupňování" : "Tvary"}
+            word={word()[lang].word}
+            forms={adjective()}
+            stale={writing()}
+          />
+        </Show>
+      </>
+    );
+  };
+
+  /** A German preposition's case or conjunction's word order, next to the German word. */
+  const usage = (lang: Lang) => (
+    <Show when={lang === "de" && germanUsage(word().grammar)}>{(u) => <span class="tag">{u()}</span>}</Show>
+  );
+
   const field = (key: "date" | "cs" | "de" | "es") => (e: { currentTarget: { value: string } }) => {
     const v = e.currentTarget.value;
     setDraft((d) => {
@@ -159,7 +205,7 @@ export default function WordDetail() {
             items={[
               { label: "Upravit", icon: "pencil", onSelect: startEdit },
               { label: "Nový obrázek", icon: "image", onSelect: redraw, disabled: drawing() },
-              { label: "Nové věty", icon: "refresh", onSelect: rewrite, disabled: writing() },
+              { label: "Nové věty a tvary", icon: "refresh", onSelect: rewrite, disabled: writing() },
               { label: "Smazat slovo", icon: "trash", onSelect: remove, danger: true },
             ]}
           />
@@ -189,6 +235,21 @@ export default function WordDetail() {
                 </label>
               )}
             </For>
+            <div class="field">
+              <span class="field-label">Slovní druh</span>
+              <CategoryPicker
+                value={
+                  // A new Czech word loses its class unless the user picks one.
+                  draft.ownCategory ?? (draft.cs.trim() === word().cs ? categoryOf(word().grammar) : null)
+                }
+                onChange={(c) =>
+                  setDraft((d) => {
+                    d.ownCategory = c;
+                  })
+                }
+              />
+              <span class="field-hint">Změna druhu nechá AI znovu napsat věty a tvary.</span>
+            </div>
             <For each={langs()}>
               {(lang) => (
                 <fieldset class="field">
@@ -236,7 +297,7 @@ export default function WordDetail() {
         <div class="word-hero">
           <Cover
             id={word().id}
-            text={word()[me.learning]}
+            text={word()[me.learning].word}
             imageUrl={word().image_url}
             status={word().image_status}
             size="hero"
@@ -272,16 +333,31 @@ export default function WordDetail() {
             {formatDate(word().date, { weekday: true })}
             <Show when={word().created_by}>{(n) => <> · přidal(a) {n()}</>}</Show>
           </p>
-          <h1 class="word-target">{word()[me.learning]}</h1>
+          <h1 class="word-target">
+            <TermText term={word()[me.learning]} />
+          </h1>
+          <Show when={categoryOf(word().grammar)}>
+            {(c) => (
+              <div class="word-tags">
+                <span class="tag">{CATEGORY_NAME[c()]}</span>
+                <GenderTag term={word()[me.learning]} />
+                {usage(me.learning)}
+              </div>
+            )}
+          </Show>
           <p class="word-line">
             <LangPill lang="cs">cs</LangPill>
             {word().cs}
           </p>
           <p class="word-line">
             <LangPill lang={other(me.learning)}>{other(me.learning)}</LangPill>
-            {word()[other(me.learning)]}
+            <TermText term={word()[other(me.learning)]} />
+            <GenderTag term={word()[other(me.learning)]} />
+            {usage(other(me.learning))}
           </p>
         </div>
+
+        {forms(me.learning)}
 
         <Switch>
           <Match when={writing() && word().examples_de.length === 0}>
@@ -331,6 +407,8 @@ export default function WordDetail() {
             </Show>
           )}
         </For>
+
+        {forms(other(me.learning))}
       </Show>
     </>
   );

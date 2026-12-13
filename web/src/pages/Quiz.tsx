@@ -1,8 +1,8 @@
 import { createSignal, For, Match, onSettled, Show, Switch } from "solid-js";
-import { api, type QuizState } from "../api";
+import { api, type Lang, type QuestionKind, type QuizState } from "../api";
 import Icon from "../components/Icon";
 import { Confetti, LangPill, Spinner, toast } from "../components/ui";
-import { LANG_NAME } from "../lib";
+import { DEGREE_NAME, LANG_NAME, TENSE_NAME } from "../lib";
 
 type Feedback = { choice: number; answer: number; correct: boolean; next: QuizState };
 
@@ -11,6 +11,55 @@ const KEYS = ["A", "B", "C", "D", "E"];
 const PRAISE_GOOD = ["Správně!", "Přesně tak!", "Paráda!", "Jde ti to!", "Bingo!"];
 const PRAISE_BAD = ["Tohle ne.", "Vedle.", "Skoro…", "Příště!"];
 const pick = (xs: string[]) => xs[Math.floor(Math.random() * xs.length)];
+
+/** The languages a question goes between, or for a grammar question its language and topic. */
+function direction(k: QuestionKind, learning: Lang): { from: Lang | "cs"; to: Lang | "cs" } | { lang: Lang; topic: string } {
+  switch (k.kind) {
+    case "to_target":
+      return { from: "cs", to: learning };
+    case "to_cs":
+      return { from: learning, to: "cs" };
+    case "article":
+      return { lang: learning, topic: "rod" };
+    case "conjugation":
+      return { lang: learning, topic: "časování" };
+    case "comparison":
+      return { lang: learning, topic: "stupňování" };
+    case "agreement":
+      return { lang: learning, topic: "shoda" };
+    case "case":
+      return { lang: learning, topic: "pád" };
+    case "word_order":
+      return { lang: learning, topic: "slovosled" };
+  }
+}
+
+/** The tense or degree a question asks for, shown next to the prompt in the review. */
+function detail(k: QuestionKind): string | null {
+  if (k.kind === "conjugation") return TENSE_NAME[k.tense];
+  if (k.kind === "comparison") return DEGREE_NAME[k.degree];
+  return null;
+}
+
+function ask(k: QuestionKind) {
+  switch (k.kind) {
+    case "to_target":
+    case "to_cs":
+      return "Vyber správný překlad";
+    case "article":
+      return "Vyber správný člen";
+    case "conjugation":
+      return `Doplň správný tvar · ${TENSE_NAME[k.tense]}`;
+    case "comparison":
+      return `Vyber ${DEGREE_NAME[k.degree]}`;
+    case "agreement":
+      return "Doplň tvar, který se shoduje";
+    case "case":
+      return "S jakým pádem se pojí?";
+    case "word_order":
+      return "Vyber větu se správným slovosledem";
+  }
+}
 
 function verdict(score: number, total: number) {
   const r = total ? score / total : 0;
@@ -121,7 +170,9 @@ export default function Quiz() {
           <p class="cta-title" style={{ "font-size": "2rem" }}>
             Čeština ↔ {LANG_NAME[quiz().learning]}
           </p>
-          <p class="cta-sub">Až 10 otázek, pět možností u každé. Počítá se jen první pokus, tak se soustřeď.</p>
+          <p class="cta-sub">
+            Až 10 otázek na překlad, rod a tvary sloves. Počítá se jen první pokus, tak se soustřeď.
+          </p>
           <button class="btn btn-lg" onClick={start} disabled={busy()}>
             <Show when={busy()} fallback={<Icon name="bolt" />}>
               <Spinner />
@@ -146,12 +197,24 @@ export default function Quiz() {
 
             <div class="prompt-card">
               <div class="prompt-dir">
-                <LangPill lang={q().from}>{q().from}</LangPill>
-                <Icon name="arrow" size={16} />
-                <LangPill lang={q().to}>{q().to}</LangPill>
+                {(() => {
+                  const d = direction(q(), quiz().learning);
+                  return "topic" in d ? (
+                    <>
+                      <LangPill lang={d.lang}>{d.lang}</LangPill>
+                      <span>{d.topic}</span>
+                    </>
+                  ) : (
+                    <>
+                      <LangPill lang={d.from}>{d.from}</LangPill>
+                      <Icon name="arrow" size={16} />
+                      <LangPill lang={d.to}>{d.to}</LangPill>
+                    </>
+                  );
+                })()}
               </div>
               <h1 class="prompt-word">{q().prompt}</h1>
-              <p class="prompt-ask">Vyber správný překlad</p>
+              <p class="prompt-ask">{ask(q())}</p>
             </div>
 
             <div class="options">
@@ -217,7 +280,10 @@ export default function Quiz() {
                     <Icon name={r.choice === r.answer ? "check" : "x"} size={16} stroke={3} />
                   </span>
                   <span class="review-text">
-                    <span class="review-prompt">{r.prompt}</span>
+                    <span class="review-prompt">
+                      {r.prompt}
+                      <Show when={detail(r)}>{(t) => <span class="muted"> · {t()}</span>}</Show>
+                    </span>
                     <span class="review-answer">{r.options[r.answer]}</span>
                     <Show when={r.choice !== null && r.choice !== r.answer}>
                       <span class="review-choice">{r.options[r.choice!]}</span>

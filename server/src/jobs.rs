@@ -1,4 +1,4 @@
-//! Background generation of example sentences (Haiku) and illustrations (Codex).
+//! Background generation of example sentences and grammar (Haiku) and illustrations (Codex).
 //!
 //! Each job claims its word by flipping the status column to 'pending', so a double click or a
 //! second user never starts the same job twice. Every way a job can end (success, error, panic,
@@ -7,10 +7,18 @@
 
 use std::{collections::HashSet, future::Future, time::Duration};
 
-use anyhow::{Context, Result};
+use anyhow::{bail, Context, Result};
 use rusqlite::OptionalExtension;
 
-use crate::{db, error::AppResult, images, words::Distractors, AppState};
+use crate::{
+    config::Lang,
+    db,
+    error::AppResult,
+    grammar::{self, Classification, Classified},
+    images,
+    words::Distractors,
+    AppState,
+};
 
 #[derive(Clone, Copy)]
 enum Kind {
@@ -144,6 +152,17 @@ pub fn resume_pending(state: &AppState) -> Result<()> {
     Ok(())
 }
 
+/// Matches the row only if the word, its grammar and who chose the class are as the job read
+/// them (parameters ?3 to ?7), so a result for an older version of the word is never saved.
+const UNCHANGED: &str = "cs = ?3 AND de = ?4 AND es = ?5 AND grammar IS ?6 AND category_chosen = ?7";
+
+/// The grammar and terms to store. A class a person chose wins over the model's.
+fn classify(w: &WordTexts, mut a: grammar::Answer) -> Classified {
+    a.category = w.classification.chosen().unwrap_or(a.category);
+    let (de, es) = w.shown();
+    grammar::build(a, &de, &es)
+}
+
 /// Deletes stored pictures no word points to (left by a crash between writing the file and
 /// saving the row). Recent files are kept in case a job is about to save them.
 fn remove_orphan_images(state: &AppState) -> Result<()> {
@@ -174,12 +193,29 @@ fn remove_orphan_images(state: &AppState) -> Result<()> {
 }
 
 struct WordTexts {
+    classification: Classification,
+    /// The `grammar` column exactly as read, so the job can tell whether it changed since.
+    grammar_column: Option<String>,
     cs: String,
+    /// As stored: nouns of known gender without their article.
     de: String,
     es: String,
     image_prompt: String,
     image_instructions: String,
     image_file: Option<String>,
+}
+
+impl WordTexts {
+    /// The terms as people see them, with their articles.
+    fn shown(&self) -> (String, String) {
+        let g = self.classification.grammar();
+        (grammar::display(g, Lang::De, &self.de), grammar::display(g, Lang::Es, &self.es))
+    }
+
+    /// The `grammar` and `category_chosen` columns as read, for `UNCHANGED`.
+    fn read_as(&self) -> (&Option<String>, bool) {
+        (&self.grammar_column, self.classification.columns().1)
+    }
 }
 
 /// `Ok(None)` means the word was deleted; a database error is a real error.
@@ -188,10 +224,13 @@ fn word_texts(state: &AppState, id: i64) -> Result<Option<WordTexts>> {
         .db
         .conn()
         .query_row(
-            "SELECT cs, de, es, image_prompt, image_instructions, image_file FROM words WHERE id = ?1",
+            "SELECT cs, de, es, image_prompt, image_instructions, image_file, grammar, category_chosen
+             FROM words WHERE id = ?1",
             [id],
             |r| {
                 Ok(WordTexts {
+                    classification: Classification::from_columns(r.get(6)?, r.get(7)?),
+                    grammar_column: r.get(6)?,
                     cs: r.get(0)?,
                     de: r.get(1)?,
                     es: r.get(2)?,
@@ -205,24 +244,47 @@ fn word_texts(state: &AppState, id: i64) -> Result<Option<WordTexts>> {
         .context("loading the word")
 }
 
+/// An edit while the job runs can't start a second job, so the job itself starts over when the
+/// word changed under it. After a few rounds it gives up and the word shows "failed".
 async fn run_examples(state: AppState, id: i64) -> Result<()> {
-    let Some(w) = word_texts(&state, id)? else { return Ok(()) };
+    const ROUNDS: usize = 3;
     let started = std::time::Instant::now();
-    let e = state.ai.enrich(&w.cs, &w.de, &w.es).await?;
-    let distractors = Distractors { cs: e.distractors_cs, de: e.distractors_de, es: e.distractors_es };
-    state.db.conn().execute(
-        "UPDATE words SET examples_de = ?2, examples_es = ?3, distractors = ?4,
-            examples_status = 'done', updated_at = ?5 WHERE id = ?1",
-        (
-            id,
-            serde_json::to_string(&e.examples_de)?,
-            serde_json::to_string(&e.examples_es)?,
-            serde_json::to_string(&distractors)?,
-            db::now(),
-        ),
-    )?;
-    tracing::info!("examples for word {id} ready in {:.1}s", started.elapsed().as_secs_f32());
-    Ok(())
+    for _ in 0..ROUNDS {
+        let Some(w) = word_texts(&state, id)? else { return Ok(()) };
+        let (de, es) = w.shown();
+        let e = state.ai.enrich(&w.cs, &de, &es, w.classification.chosen()).await?;
+        let distractors = Distractors { cs: e.distractors_cs, de: e.distractors_de, es: e.distractors_es };
+        let c = classify(&w, e.grammar);
+        let (grammar_column, chosen) = w.read_as();
+        let saved = state.db.conn().execute(
+            &format!(
+                "UPDATE words SET grammar = ?2, examples_de = ?8, examples_es = ?9, distractors = ?10,
+                    examples_status = 'done', updated_at = ?11, de = ?12, es = ?13
+                 WHERE id = ?1 AND {UNCHANGED}"
+            ),
+            (
+                id,
+                &c.grammar,
+                &w.cs,
+                &w.de,
+                &w.es,
+                grammar_column,
+                chosen,
+                serde_json::to_string(&e.examples_de)?,
+                serde_json::to_string(&e.examples_es)?,
+                serde_json::to_string(&distractors)?,
+                db::now(),
+                &c.de,
+                &c.es,
+            ),
+        )?;
+        if saved == 1 {
+            tracing::info!("examples for word {id} ready in {:.1}s", started.elapsed().as_secs_f32());
+            return Ok(());
+        }
+        tracing::info!("word {id} changed while its examples were written; starting over");
+    }
+    bail!("the word kept changing during {ROUNDS} rounds")
 }
 
 async fn run_image(state: AppState, id: i64) -> Result<()> {
@@ -230,7 +292,8 @@ async fn run_image(state: AppState, id: i64) -> Result<()> {
     let _permit = state.image_slots.acquire().await?;
     let Some(w) = word_texts(&state, id)? else { return Ok(()) };
     let started = std::time::Instant::now();
-    let subject = images::subject(&w.image_prompt, &w.cs, &w.de, &w.es);
+    let (de, es) = w.shown();
+    let subject = images::subject(&w.image_prompt, &w.cs, &de, &es);
     let file = images::generate(&state.cfg.images, &state.cfg.data_dir, id, &subject, &w.image_instructions).await?;
     // Re-read the old file now: it may have changed while we were drawing.
     let old = match word_texts(&state, id) {

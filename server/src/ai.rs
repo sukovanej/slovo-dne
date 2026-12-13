@@ -9,7 +9,13 @@ use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::process::Command;
 
-use crate::config::AiBackend;
+use crate::{
+    config::AiBackend,
+    grammar::{
+        Answer as GrammarAnswer, Category, GermanCase, GermanGender, RawAgreement, RawComparison, RawConjugation,
+        RawForms, SpanishGender, WordOrder,
+    },
+};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Candidate {
@@ -23,6 +29,8 @@ pub struct Suggestions {
     pub es: Vec<Candidate>,
     /// One English sentence describing a scene that shows the meaning; the illustrator's brief.
     pub image_prompt: String,
+    /// The word class of the Czech term.
+    pub category: Category,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -38,6 +46,8 @@ pub struct Enrichment {
     pub distractors_cs: Vec<String>,
     pub distractors_de: Vec<String>,
     pub distractors_es: Vec<String>,
+    #[serde(flatten)]
+    pub grammar: GrammarAnswer,
 }
 
 #[derive(Clone)]
@@ -80,17 +90,19 @@ impl Ai {
              If the term is a phrase or interjection, give natural equivalent phrases. \
              Also give image_prompt: one English sentence describing a simple, concrete scene that \
              makes the meaning obvious to an illustrator, even for abstract words (e.g. for \"deal\": \
-             two people shaking hands over a table). No text or letters in the scene."
+             two people shaking hands over a table). No text or letters in the scene. \
+             Also give category, the word class of the Czech term: {CATEGORIES}"
         );
-        let shape = r#"{"de":[{"term":"der Schnupfen","note":"běžně, lehká rýma"}],"es":[{"term":"el resfriado","note":"běžně"}],"image_prompt":""}"#;
+        let shape = r#"{"de":[{"term":"der Schnupfen","note":"běžně, lehká rýma"}],"es":[{"term":"el resfriado","note":"běžně"}],"image_prompt":"","category":"noun"}"#;
         let schema = json!({
             "type": "object",
             "properties": {
                 "de": candidates_schema(),
                 "es": candidates_schema(),
                 "image_prompt": { "type": "string" },
+                "category": enum_schema(&Category::ALL),
             },
-            "required": ["de", "es", "image_prompt"],
+            "required": ["de", "es", "image_prompt", "category"],
             "additionalProperties": false
         });
         let mut s: Suggestions = self.run(&prompt, shape, schema).await?;
@@ -100,10 +112,13 @@ impl Ai {
         Ok(s)
     }
 
-    pub async fn enrich(&self, cs: &str, de: &str, es: &str) -> Result<Enrichment> {
+    /// Example sentences, quiz distractors and the word's grammar in one request.
+    /// `category` is the word class the user chose; None lets the model decide.
+    pub async fn enrich(&self, cs: &str, de: &str, es: &str, category: Option<Category>) -> Result<Enrichment> {
         if matches!(self.backend, AiBackend::Mock) {
-            return Ok(mock_enrichment(cs, de, es));
+            return Ok(mock_enrichment(cs, de, es, category));
         }
+        let grammar = grammar_task(category);
         let prompt = format!(
             "Word of the day. Czech: \"{cs}\". German: \"{de}\". Spanish: \"{es}\".\n\n\
              Produce:\n\
@@ -112,33 +127,11 @@ impl Ai {
              - examples_es: exactly 3 natural Spanish example sentences using \"{es}\", same rules.\n\
              - distractors_cs, distractors_de, distractors_es: exactly 4 wrong answers each for a \
                multiple-choice quiz, in that language. They must be real words of the same word class, \
-               plausible but clearly different in meaning (not synonyms). Nouns keep their article."
+               plausible but clearly different in meaning (not synonyms). Nouns keep their article.\n\
+             {grammar}"
         );
-        let shape = r#"{"examples_de":[{"text":"","cs":""}],"examples_es":[{"text":"","cs":""}],"distractors_cs":[""],"distractors_de":[""],"distractors_es":[""]}"#;
-        let examples = json!({
-            "type": "array",
-            "items": {
-                "type": "object",
-                "properties": { "text": { "type": "string" }, "cs": { "type": "string" } },
-                "required": ["text", "cs"],
-                "additionalProperties": false
-            }
-        });
-        let strings = json!({ "type": "array", "items": { "type": "string" } });
-        let schema = json!({
-            "type": "object",
-            "properties": {
-                "examples_de": examples,
-                "examples_es": examples,
-                "distractors_cs": strings,
-                "distractors_de": strings,
-                "distractors_es": strings
-            },
-            "required": ["examples_de", "examples_es", "distractors_cs",
-                         "distractors_de", "distractors_es"],
-            "additionalProperties": false
-        });
-        let mut e: Enrichment = self.run(&prompt, shape, schema).await?;
+        let shape = serde_json::to_string(&example_enrichment()).expect("the example serializes");
+        let mut e: Enrichment = self.run(&prompt, &shape, enrichment_schema()).await?;
         for d in e.distractors_de.iter_mut().chain(e.distractors_es.iter_mut()) {
             *d = article_first(d);
         }
@@ -278,6 +271,150 @@ struct CliResult {
     structured_output: Option<Value>,
 }
 
+/// A string that must be one of the variants' serialized names.
+fn enum_schema<T: Serialize>(variants: &[T]) -> Value {
+    json!({ "type": "string", "enum": variants })
+}
+
+fn nullable(schema: Value) -> Value {
+    json!({ "anyOf": [schema, { "type": "null" }] })
+}
+
+/// An object with exactly these string fields.
+fn strings_object(fields: &[&str]) -> Value {
+    let properties: serde_json::Map<String, Value> =
+        fields.iter().map(|f| (f.to_string(), json!({ "type": "string" }))).collect();
+    json!({ "type": "object", "properties": properties, "required": fields, "additionalProperties": false })
+}
+
+/// How the prompts explain the word classes.
+const CATEGORIES: &str = "\"noun\", \"verb\", \"adjective\", \"adverb\", \"pronoun\", \
+    \"numeral\", \"preposition\", \"conjunction\", \"particle\", \"interjection\" (\"haló\", \"au\"), \
+    or \"phrase\" for an expression of several words or a whole utterance (\"Platí!\", \
+    \"dobrou chuť\"). A participle used as an adjective (\"připraven\", \"unavený\") is an adjective.";
+
+/// The grammar part of a prompt, as a list item.
+fn grammar_task(category: Option<Category>) -> String {
+    let category = match category {
+        Some(c) => format!("- category: the user chose the word class {}; return it unchanged.", json!(c)),
+        None => format!("- category: the word class of the Czech term: {CATEGORIES}"),
+    };
+    format!(
+        "{category}\n\
+         - gender_de: for a noun, the gender of the German noun: \"masculine\", \"feminine\", \
+           \"neuter\" or \"plural\" for nouns used only in the plural (\"die Leute\").\n\
+         - gender_es: for a noun, the gender of the Spanish noun: \"masculine\", \"feminine\", \
+           \"feminine_with_el\" for feminine nouns that take \"el\" in the singular because they start \
+           with a stressed a (\"el agua\", \"el águila\"), or \"masculine_plural\" / \"feminine_plural\" \
+           for nouns used only in the plural (\"los víveres\", \"las gafas\").\n\
+         - For both genders: null for a noun used without an article, such as most names of \
+           countries and cities, and for anything that is not a noun.\n\
+         - conjugation_de, conjugation_es: for a verb, the conjugation of the German and of the Spanish verb. \
+           Give three tenses: `present`, `past` (German Präteritum, Spanish pretérito indefinido) and \
+           `perfect` (German Perfekt, Spanish pretérito perfecto, with the auxiliary that verb takes). \
+           Each tense is an object with one form per person: first_singular, second_singular, \
+           third_singular, first_plural, second_plural, third_plural, that is ich, du, er/sie/es, wir, \
+           ihr, sie/Sie and yo, tú, él/ella/usted, nosotros, vosotros, ellos/ellas/ustedes. Leave out \
+           the subject pronoun, but keep reflexive pronouns and separable prefixes where they belong \
+           (\"freue mich\", \"stehe auf\", \"me levanto\", \"bin gegangen\", \"habe mich gefreut\", \"he ido\"). \
+           null for anything that is not a verb.\n\
+         - comparison_de: for an adjective, the German comparative and superlative, the superlative \
+           with \"am\": {{\"comparative\": \"müder\", \"superlative\": \"am müdesten\"}}. null for an \
+           adjective that can't be compared (\"tot\") and for anything that is not an adjective.\n\
+         - agreement_es: for an adjective, the four Spanish forms: masculine_singular, \
+           feminine_singular, masculine_plural, feminine_plural (\"cansado\", \"cansada\", \"cansados\", \
+           \"cansadas\"; \"feliz\", \"feliz\", \"felices\", \"felices\"). null for anything that is not an \
+           adjective.\n\
+         - case_de: for a preposition, the case the German preposition takes: \"accusative\" (für), \
+           \"dative\" (mit), \"genitive\" (wegen), or \"accusative_or_dative\" for the ones that take \
+           either, depending on direction or place (in, auf, an). null for anything else.\n\
+         - word_order_de: for a conjunction, the word order after the German conjunction: \
+           \"unchanged\" (und, aber, denn) or \"verb_last\" when it sends the verb to the end of the \
+           clause (weil, dass, ob). null for anything else."
+    )
+}
+
+fn enrichment_schema() -> Value {
+    let examples = json!({
+        "type": "array",
+        "items": {
+            "type": "object",
+            "properties": { "text": { "type": "string" }, "cs": { "type": "string" } },
+            "required": ["text", "cs"],
+            "additionalProperties": false
+        }
+    });
+    let strings = json!({ "type": "array", "items": { "type": "string" } });
+    let forms = strings_object(&[
+        "first_singular", "second_singular", "third_singular", "first_plural", "second_plural", "third_plural",
+    ]);
+    let conjugation = nullable(json!({
+        "type": "object",
+        "properties": { "present": forms, "past": forms, "perfect": forms },
+        "required": ["present", "past", "perfect"],
+        "additionalProperties": false
+    }));
+    json!({
+        "type": "object",
+        "properties": {
+            "examples_de": examples,
+            "examples_es": examples,
+            "distractors_cs": strings,
+            "distractors_de": strings,
+            "distractors_es": strings,
+            "category": enum_schema(&Category::ALL),
+            "gender_de": nullable(enum_schema(&GermanGender::ALL)),
+            "gender_es": nullable(enum_schema(&SpanishGender::ALL)),
+            "conjugation_de": conjugation,
+            "conjugation_es": conjugation,
+            "comparison_de": nullable(strings_object(&["comparative", "superlative"])),
+            "agreement_es": nullable(strings_object(&[
+                "masculine_singular", "feminine_singular", "masculine_plural", "feminine_plural"
+            ])),
+            "case_de": nullable(enum_schema(&GermanCase::ALL)),
+            "word_order_de": nullable(enum_schema(&WordOrder::ALL))
+        },
+        "required": [
+            "examples_de", "examples_es", "distractors_cs", "distractors_de", "distractors_es",
+            "category", "gender_de", "gender_es", "conjugation_de", "conjugation_es",
+            "comparison_de", "agreement_es", "case_de", "word_order_de"
+        ],
+        "additionalProperties": false
+    })
+}
+
+/// The answer for a verb that the prompt shows as its example, so the example always matches
+/// the types. The mock answers verbs with it too.
+fn example_verb() -> GrammarAnswer {
+    let forms = |v| Some(RawForms::new(v));
+    GrammarAnswer {
+        conjugation_de: Some(RawConjugation {
+            present: forms(["mache", "machst", "macht", "machen", "macht", "machen"]),
+            past: forms(["machte", "machtest", "machte", "machten", "machtet", "machten"]),
+            perfect: forms(["habe gemacht", "hast gemacht", "hat gemacht", "haben gemacht", "habt gemacht", "haben gemacht"]),
+        }),
+        conjugation_es: Some(RawConjugation {
+            present: forms(["hago", "haces", "hace", "hacemos", "hacéis", "hacen"]),
+            past: forms(["hice", "hiciste", "hizo", "hicimos", "hicisteis", "hicieron"]),
+            perfect: forms(["he hecho", "has hecho", "ha hecho", "hemos hecho", "habéis hecho", "han hecho"]),
+        }),
+        ..GrammarAnswer::bare(Category::Verb)
+    }
+}
+
+/// The shape of the enrichment answer as the prompt shows it.
+fn example_enrichment() -> Enrichment {
+    let example = vec![Example { text: String::new(), cs: String::new() }];
+    Enrichment {
+        examples_de: example.clone(),
+        examples_es: example,
+        distractors_cs: vec![String::new()],
+        distractors_de: vec![String::new()],
+        distractors_es: vec![String::new()],
+        grammar: example_verb(),
+    }
+}
+
 fn candidates_schema() -> Value {
     json!({
         "type": "array",
@@ -332,10 +469,41 @@ fn mock_suggestions(cs: &str) -> Suggestions {
             Candidate { term: format!("la {cs}-es2"), note: "v Latinské Americe".into() },
         ],
         image_prompt: "a breakfast table with coffee and a croissant".into(),
+        category: if cs.ends_with('t') { Category::Verb } else { Category::Noun },
     }
 }
 
-fn mock_enrichment(cs: &str, de: &str, es: &str) -> Enrichment {
+/// Guesses like a beginner would: an article means a noun, "-en" a German verb, a space a
+/// phrase, anything else an adjective.
+fn mock_grammar(de: &str, category: Option<Category>) -> GrammarAnswer {
+    let category = category.unwrap_or(if crate::grammar::split_article(de).is_some() {
+        Category::Noun
+    } else if de.ends_with("en") {
+        Category::Verb
+    } else if de.trim().contains(' ') {
+        Category::Phrase
+    } else {
+        Category::Adjective
+    });
+    match category {
+        Category::Verb => example_verb(),
+        Category::Adjective => GrammarAnswer {
+            comparison_de: Some(RawComparison { comparative: format!("{de}er"), superlative: format!("am {de}sten") }),
+            agreement_es: Some(RawAgreement {
+                masculine_singular: "listo".into(),
+                feminine_singular: "lista".into(),
+                masculine_plural: "listos".into(),
+                feminine_plural: "listas".into(),
+            }),
+            ..GrammarAnswer::bare(category)
+        },
+        Category::Preposition => GrammarAnswer { case_de: Some(GermanCase::Dative), ..GrammarAnswer::bare(category) },
+        Category::Conjunction => GrammarAnswer { word_order_de: Some(WordOrder::VerbLast), ..GrammarAnswer::bare(category) },
+        _ => GrammarAnswer::bare(category),
+    }
+}
+
+fn mock_enrichment(cs: &str, de: &str, es: &str, category: Option<Category>) -> Enrichment {
     let ex = |w: &str, lang: &str| {
         (1..=3)
             .map(|i| Example {
@@ -350,6 +518,7 @@ fn mock_enrichment(cs: &str, de: &str, es: &str) -> Enrichment {
         distractors_cs: vec!["stůl".into(), "okno".into(), "pes".into(), "voda".into()],
         distractors_de: vec!["der Tisch".into(), "das Fenster".into(), "der Hund".into(), "das Wasser".into()],
         distractors_es: vec!["la mesa".into(), "la ventana".into(), "el perro".into(), "el agua".into()],
+        grammar: mock_grammar(de, category),
     }
 }
 
@@ -371,6 +540,57 @@ mod tests {
         assert_eq!(article_first("resfriado (el)"), "el resfriado");
         assert_eq!(article_first("der Schnupfen"), "der Schnupfen");
         assert_eq!(article_first("Guten Tag (formell)"), "Guten Tag (formell)");
+    }
+
+    #[test]
+    fn an_unknown_category_fails_the_answer() {
+        let s = serde_json::from_str::<Suggestions>(r#"{"de":[],"es":[],"image_prompt":"","category":"gerund"}"#);
+        assert!(s.is_err(), "so the schema retry gets a chance");
+    }
+
+    #[test]
+    fn the_example_answer_parses() {
+        let shape = serde_json::to_string(&example_enrichment()).unwrap();
+        assert!(shape.contains(r#""present":{"first_singular":"mache","second_singular":"machst""#), "{shape}");
+        assert!(shape.contains(r#""gender_de":null"#), "{shape}");
+        let e: Enrichment = serde_json::from_str(&shape).unwrap();
+        assert_eq!(e.grammar.conjugation_es.unwrap().perfect.unwrap().third_singular, "ha hecho");
+        let noun = |gender_de: Value| {
+            serde_json::from_value::<Enrichment>(json!({
+                "examples_de": [], "examples_es": [], "distractors_cs": [], "distractors_de": [],
+                "distractors_es": [], "category": "noun", "gender_de": gender_de, "gender_es": "feminine_with_el",
+                "conjugation_de": null, "conjugation_es": null
+            }))
+        };
+        let n = noun(json!("plural")).unwrap();
+        assert_eq!((n.grammar.gender_de, n.grammar.gender_es), (Some(GermanGender::Plural), Some(SpanishGender::FeminineWithEl)));
+        assert!(noun(json!("")).is_err(), "no gender is null");
+        let adjective: Enrichment = serde_json::from_value(json!({
+            "examples_de": [], "examples_es": [], "distractors_cs": [], "distractors_de": [],
+            "distractors_es": [], "category": "adjective", "gender_de": null, "gender_es": null,
+            "conjugation_de": null, "conjugation_es": null,
+            "comparison_de": { "comparative": "müder", "superlative": "am müdesten" },
+            "agreement_es": { "masculine_singular": "cansado", "feminine_singular": "cansada",
+                              "masculine_plural": "cansados", "feminine_plural": "cansadas" },
+            "case_de": null, "word_order_de": null
+        }))
+        .unwrap();
+        assert_eq!(adjective.grammar.comparison_de.unwrap().superlative, "am müdesten");
+    }
+
+    #[test]
+    fn the_prompt_names_every_variant() {
+        let task = grammar_task(None);
+        let names = Category::ALL
+            .iter()
+            .map(|c| json!(c))
+            .chain(GermanGender::ALL.iter().map(|g| json!(g)))
+            .chain(SpanishGender::ALL.iter().map(|g| json!(g)))
+            .chain(GermanCase::ALL.iter().map(|c| json!(c)))
+            .chain(WordOrder::ALL.iter().map(|o| json!(o)));
+        for name in names {
+            assert!(task.contains(&name.to_string()), "{name} missing from the prompt");
+        }
     }
 
     #[test]

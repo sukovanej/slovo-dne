@@ -79,6 +79,14 @@ UPDATE words SET image_status = 'done' WHERE image_file IS NOT NULL;
 // Extra wishes for the next drawing ("make it winter"), kept so a retry or a restart reuses them.
 r#"
 ALTER TABLE words ADD COLUMN image_instructions TEXT NOT NULL DEFAULT '';
+"#,
+// The word class and its grammar as one JSON value, NULL until classified (see grammar.rs),
+// and whether a person chose the class (1) or the AI did (0). Only a classified word can have
+// a chosen class.
+r#"
+ALTER TABLE words ADD COLUMN grammar TEXT CHECK (grammar IS NULL OR json_valid(grammar));
+ALTER TABLE words ADD COLUMN category_chosen INTEGER NOT NULL DEFAULT 0
+    CHECK (category_chosen IN (0, 1) AND (category_chosen = 0 OR grammar IS NOT NULL));
 "#];
 
 impl Db {

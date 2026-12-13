@@ -36,6 +36,12 @@
   --warn-ink: #6b4e00;
   --gold: #f5b81c;
 
+  /* Grammatical gender, the colours learners know from flashcards. */
+  --masculine: #2f6fd6;
+  --feminine: #d43d6e;
+  --neuter: #17824a;
+  --plural: #8a52e0;
+
   --series-de: #2a78d6;
   --series-es: #eb6834;
 
@@ -69,6 +75,10 @@
     --on-accent: #120f24;
     --primary: #f3f1ec;
     --on-primary: #121110;
+    --masculine: #6aa6f2;
+    --feminine: #f07399;
+    --neuter: #4cc184;
+    --plural: #b38cf5;
     --de: #5aa0ef;
     --de-soft: #1b2a3d;
     --es: #f08454;
@@ -940,6 +950,214 @@ button {
   color: var(--ink-2);
 }
 
+.word-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--ink-2);
+  font-size: 0.78rem;
+  font-weight: 650;
+}
+
+[data-gender^="masculine"] {
+  --gender: var(--masculine);
+}
+[data-gender^="feminine"] {
+  --gender: var(--feminine);
+}
+[data-gender="neuter"] {
+  --gender: var(--neuter);
+}
+[data-gender="plural"] {
+  --gender: var(--plural);
+}
+
+/* The article sits smaller and lighter in front of the word, in its gender's colour. */
+.term-article {
+  color: var(--gender);
+  font-size: 0.85em;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+
+.word-target .term-article,
+.hero-target .term-article {
+  font-size: 0.6em;
+}
+
+.gender-tag {
+  gap: 6px;
+  background: color-mix(in srgb, var(--gender) 12%, transparent);
+  color: var(--gender);
+}
+
+.gender-tag::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.tag.de {
+  background: var(--de-soft);
+  color: var(--de);
+}
+
+.tag.es {
+  background: var(--es-soft);
+  color: var(--es);
+}
+
+.conj {
+  --lang: var(--de);
+  --lang-soft: var(--de-soft);
+  background: var(--surface);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow), 0 0 0 1px var(--line);
+  overflow: hidden;
+  transition: opacity 0.2s;
+}
+
+.conj.es {
+  --lang: var(--es);
+  --lang-soft: var(--es-soft);
+}
+
+.conj.stale {
+  opacity: 0.5;
+}
+
+.conj-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 18px 18px 16px;
+  background: linear-gradient(135deg, var(--lang-soft) 30%, transparent);
+}
+
+.conj-title {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.conj-eyebrow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--lang);
+}
+
+.conj-verb {
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: 1.9rem;
+  line-height: 1.05;
+  letter-spacing: -0.03em;
+  overflow-wrap: anywhere;
+}
+
+.conj-tabs {
+  display: inline-flex;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--surface);
+  box-shadow: 0 0 0 1px var(--line);
+}
+
+.conj-tabs button {
+  padding: 6px 12px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink-2);
+  font-size: 0.8rem;
+  font-weight: 650;
+  cursor: pointer;
+  transition:
+    background 0.15s,
+    color 0.15s;
+}
+
+.conj-tabs button[aria-selected="true"] {
+  background: var(--lang);
+  color: var(--surface);
+}
+
+.conj-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  grid-template-rows: repeat(3, auto);
+  grid-auto-flow: column;
+  gap: 6px;
+  margin: 0;
+  padding: 6px;
+  list-style: none;
+}
+
+.forms-grid {
+  grid-template-rows: none;
+  grid-auto-flow: row;
+}
+
+.conj-grid li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  animation: conj-in 0.25s ease-out both;
+}
+
+@keyframes conj-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+
+.conj-pron {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.conj-form {
+  font-family: var(--font-display);
+  font-size: 1.2rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+}
+
+.conj-form .hot {
+  color: var(--lang);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .conj-grid li {
+    animation: none;
+  }
+}
+
 .word-meta {
   font-size: 0.82rem;
   color: var(--muted);
@@ -1207,6 +1425,33 @@ input.big {
   font-size: 0.82rem;
   color: var(--muted);
   display: block;
+}
+
+.category-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.category-picker button {
+  padding: 7px 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--ink-2);
+  font-size: 0.85rem;
+  font-weight: 650;
+  cursor: pointer;
+  transition:
+    background 0.15s,
+    color 0.15s,
+    border-color 0.15s;
+}
+
+.category-picker button[aria-checked="true"] {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #fff;
 }
 
 .example-edit {
