@@ -1,10 +1,16 @@
 # Slovo dne
 
-A private web app for two people who teach each other one word a day. Bob learns German and Alice learns Spanish, with Czech as the shared language. Every day you add one Czech term. Haiku suggests the German and Spanish translations. Saving is instant. In the background, Haiku writes example sentences and Codex draws an illustration. Each of you then plays a daily 10-question quiz.
+A private web app for two people who teach each other one word a day. Bob learns German and Alice learns Spanish, with Czech as the shared language. Every day you add one Czech term. An LLM suggests the German and Spanish translations. Saving is instant. In the background, the LLM writes example sentences and Codex draws an illustration. Each of you then plays a daily 10-question quiz.
 
 - Backend: Rust (axum, SQLite through rusqlite). The frontend is embedded in the single binary.
 - Frontend: Solid 2 with `@solidjs/router` 2 on plain Vite.
-- AI: the Claude Code CLI (`claude -p --model haiku`) with a token from `claude setup-token`. Setting `AI_BACKEND=api` switches to a Console API key.
+- AI: LLM APIs through the [genai](https://github.com/jeremychone/rust-genai) crate, with a strict JSON schema. `AI_BACKEND` lists the providers in the order to try them; production uses `gemini,groq`. A request that fails on one provider, after its retries, goes to the next. The providers, each with its own key and default model:
+  - `gemini`: `gemini-3.5-flash-lite` on Google's free tier, with `GEMINI_API_KEY`. It wrote the best Czech of the free options. Google may use free-tier prompts to improve its products.
+  - `groq`: `openai/gpt-oss-120b` on Groq's free plan, with `GROQ_API_KEY`. Weaker Czech, but its own fixed limits.
+  - `openrouter`: `nvidia/nemotron-3.5-super-vl:free` on OpenRouter's free tier, with `OPENROUTER_API_KEY`. Free models there share upstream pools that get overloaded.
+  - `anthropic`: Claude Haiku (`claude-haiku-5-5`), with `ANTHROPIC_API_KEY`. Paid.
+
+  `AI_MODEL` and `AI_REASONING` (`none`, `low`, `medium`, `high`) override the first provider's model and reasoning effort. The model must accept `reasoning_effort` and strict structured outputs. The default effort is `low`, and `none` for the OpenRouter model, which otherwise reasons past the token budget.
 - Images: the Codex CLI (`codex exec` with its built-in image generation) on your ChatGPT subscription. The server resizes each picture to a JPEG in `DATA_DIR/images`.
 - Tooling: [mise](https://mise.jdx.dev) installs Rust, Node, pnpm, zig, cargo-zigbuild and sccache, and runs every task. Cargo builds go through sccache, so worktrees reuse compiled dependencies.
 
@@ -19,7 +25,7 @@ mise run dev
 Open http://localhost:5173. Without Google credentials, log in through the dev route:
 `http://localhost:5173/auth/dev?email=<BOB_EMAIL>`. It only works while `DEV_LOGIN=1`, which is the local default and is never set in production.
 
-By default, local AI calls return canned data and images are placeholders (`AI_BACKEND=mock`, `IMAGE_BACKEND=mock`). To use the real services, put `AI_BACKEND=cli` and `IMAGE_BACKEND=codex` in `.env`. The latter draws with your local Codex login.
+By default, local AI calls return canned data and images are placeholders (`AI_BACKEND=mock`, `IMAGE_BACKEND=mock`). To use the real services, put `AI_BACKEND=groq` and `IMAGE_BACKEND=codex` in `.env`. The latter draws with your local Codex login.
 
 Other tasks: `mise run check` (typecheck, clippy, tests), `mise run build:release`, `mise tasks` for the full list.
 
@@ -28,7 +34,9 @@ Other tasks: `mise run check` (typecheck, clippy, tests), `mise run build:releas
 Keep every secret in `.env` in the repo root. Git ignores it, and mise loads it.
 
 ```dotenv
-CLAUDE_TOKEN=...            # from `claude setup-token`, valid for a year
+GEMINI_API_KEY=...          # from aistudio.google.com/apikey, free tier
+GROQ_API_KEY=...            # from console.groq.com/keys, free plan
+OPENROUTER_API_KEY=...      # optional, for AI_BACKEND=openrouter
 BOB_EMAIL=...
 ALICE_EMAIL=...
 GOOGLE_CLIENT_ID=...
@@ -36,7 +44,7 @@ GOOGLE_CLIENT_SECRET=...
 DEPLOY_HOST=root@<server-ip>
 ```
 
-The server passes `CLAUDE_TOKEN` only to the `claude` subprocess. It is never exported to your shell, so it can't replace your own Claude Code login.
+Two words a day use a few percent of the free limits. Groq's free plan, for instance, allows about 10 requests a minute, 100 a day and 8K tokens a minute; your exact limits are at console.groq.com/settings/limits. The server sends one AI request at a time. It retries rate limits (waiting as long as the provider's `retry-after` asks), server errors and dropped connections. Each provider gets 20 s for a suggestion and 3 minutes for the background job before the next one is asked. Each call logs its token counts.
 
 ### Google OAuth client
 
@@ -51,7 +59,7 @@ The server passes `CLAUDE_TOKEN` only to the `claude` subprocess. It is never ex
 1. Create an Ubuntu server and add your SSH key. The cheapest size is enough, because nothing compiles on the server.
 2. DNS: wherever `example.com` is managed, add an `A` record `alice` pointing at the server's IP.
 3. Put `DEPLOY_HOST=root@<ip>` in `.env`.
-4. Run the one-time setup. It installs Caddy, the firewall, a `slovo` system user, the Claude and Codex CLIs, a systemd unit and a nightly backup. The Caddy site goes into its own file, `/etc/caddy/sites/slovo.caddy`, imported from the main Caddyfile, so other apps on the same server keep theirs:
+4. Run the one-time setup. It installs Caddy, the firewall, a `slovo` system user, the Codex CLI, a systemd unit and a nightly backup. The Caddy site goes into its own file, `/etc/caddy/sites/slovo.caddy`, imported from the main Caddyfile, so other apps on the same server keep theirs:
 
    ```bash
    mise run provision
@@ -89,10 +97,10 @@ Wrong translation options come from your other words of the same class first, th
 
 ## Background jobs
 
-Saving a word returns immediately. Two jobs then run on the server:
+Saving a word returns immediately. Two jobs then run side by side on the server:
 
-- Examples: Haiku writes 3 German and 3 Spanish sentences, the quiz distractors and the word's grammar. This takes about 3 to 5 s.
-- Illustration: Codex draws a picture from a brief that Haiku wrote during the suggestion step. This takes about 30 to 50 s. Only one drawing runs at a time.
+- Examples: the LLM writes 3 German and 3 Spanish sentences, the quiz distractors and the word's grammar. This takes a few seconds, longer when Groq rate-limits it.
+- Illustration: Codex draws a picture from a brief that the LLM wrote during the suggestion step. This takes about 30 to 50 s. Only one drawing runs at a time.
 
 Every word has one of the ten Czech word classes (noun, verb, adjective, adverb, pronoun, numeral, preposition, conjunction, particle, interjection) or is a phrase, for expressions of several words ("Guten Appetit"). The suggestion step proposes one. A class you click stays, until the Czech word changes; otherwise the AI decides it again whenever the word changes. The `grammar` column holds the class and its grammar as one JSON value, so they can't disagree: `{"noun":{"de":"masculine","es":"feminine"}}`, `{"verb":{"de":{"present":{"first_singular":"gehe",…},"past":{…},"perfect":{…}},"es":{…}}}`, `{"adjective":{"de":{"comparative":"müder","superlative":"am müdesten"},"es":{"masculine_singular":"cansado",…}}}`, `{"preposition":{"de":"dative"}}`, `{"conjunction":{"de":"verb_last"}}`, or just the class, as in `"adverb"`. NULL means the word isn't classified yet. Once a noun's gender is known, `de` and `es` hold it without its article ("Tisch", "mesa") and the server puts the article back from the gender wherever the word is shown. Only the article you typed sets the gender ("die See" is the sea); the AI's guess just tells apart genders that share an article, like feminine and plural "die". A noun typed without an article ("Deutschland") or with a capitalized one, as in a name ("Der Spiegel"), has no gender. Spanish feminine nouns that take "el" ("el agua") have their own gender, `feminine_with_el`, and Spanish plural-only nouns are `masculine_plural` or `feminine_plural`, for "los" and "las". Verbs store six forms per tense: present, past (Präteritum, pretérito indefinido) and perfect with its auxiliary. Changing the word or its class rewrites the examples and the grammar.
 
@@ -114,4 +122,4 @@ git tag v0.2.0
 git push origin v0.2.0
 ```
 
-Repository secrets: `SSH_PRIVATE_KEY` (a deploy key used only by Actions; its public half is in the server's `authorized_keys`), `SSH_KNOWN_HOSTS`, `DEPLOY_HOST`, `CLAUDE_TOKEN`, `BOB_EMAIL`, `ALICE_EMAIL`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`. The Codex login can't run in Actions because it needs you to enter a device code. After the first provisioning, run `mise run codex-login` once from your machine.
+Repository secrets: `SSH_PRIVATE_KEY` (a deploy key used only by Actions; its public half is in the server's `authorized_keys`), `SSH_KNOWN_HOSTS`, `DEPLOY_HOST`, `GEMINI_API_KEY`, `GROQ_API_KEY`, `BOB_EMAIL`, `ALICE_EMAIL`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`. The Codex login can't run in Actions because it needs you to enter a device code. After the first provisioning, run `mise run codex-login` once from your machine.

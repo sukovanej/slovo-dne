@@ -1,4 +1,4 @@
-//! Background generation of example sentences and grammar (Haiku) and illustrations (Codex).
+//! Background generation of example sentences and grammar (the LLM) and illustrations (Codex).
 //!
 //! Each job claims its word by flipping the status column to 'pending', so a double click or a
 //! second user never starts the same job twice. Every way a job can end (success, error, panic,
@@ -11,6 +11,7 @@ use anyhow::{bail, Context, Result};
 use rusqlite::OptionalExtension;
 
 use crate::{
+    ai,
     config::Lang,
     db,
     error::AppResult,
@@ -34,6 +35,14 @@ impl Kind {
         }
     }
 
+    /// The SQL that clears the job's last error when it starts again.
+    fn clear_error(self) -> &'static str {
+        match self {
+            Kind::Examples => ", examples_error = NULL",
+            Kind::Image => "",
+        }
+    }
+
     fn label(self) -> &'static str {
         match self {
             Kind::Examples => "examples",
@@ -45,18 +54,29 @@ impl Kind {
 fn claim(state: &AppState, id: i64, kind: Kind) -> AppResult<bool> {
     let col = kind.column();
     Ok(state.db.conn().execute(
-        &format!("UPDATE words SET {col} = 'pending' WHERE id = ?1 AND {col} != 'pending'"),
+        &format!("UPDATE words SET {col} = 'pending'{} WHERE id = ?1 AND {col} != 'pending'", kind.clear_error()),
         [id],
     )? == 1)
 }
 
-fn mark_failed(state: &AppState, id: i64, kind: Kind) {
+/// Marks the job failed and, for the examples, stores why: the AI's own summary, or a generic
+/// line for anything else, so internal errors never reach the page.
+fn mark_failed(state: &AppState, id: i64, kind: Kind, error: &anyhow::Error) {
     let col = kind.column();
-    if let Err(e) = state
-        .db
-        .conn()
-        .execute(&format!("UPDATE words SET {col} = 'failed' WHERE id = ?1 AND {col} = 'pending'"), [id])
-    {
+    let result = match kind {
+        Kind::Examples => {
+            let why = ai::AiFailed::summary(error).unwrap_or_else(|| "chyba na serveru".into());
+            state.db.conn().execute(
+                "UPDATE words SET examples_status = 'failed', examples_error = ?2 WHERE id = ?1 AND examples_status = 'pending'",
+                (id, why),
+            )
+        }
+        Kind::Image => state
+            .db
+            .conn()
+            .execute(&format!("UPDATE words SET {col} = 'failed' WHERE id = ?1 AND {col} = 'pending'"), [id]),
+    };
+    if let Err(e) = result {
         tracing::error!("could not mark {} for word {id} as failed: {e}", kind.label());
     }
 }
@@ -70,11 +90,11 @@ where
         Ok(Ok(())) => {}
         Ok(Err(e)) => {
             tracing::error!("{} for word {id} failed: {e:#}", kind.label());
-            mark_failed(&state, id, kind);
+            mark_failed(&state, id, kind, &e);
         }
         Err(join) => {
             tracing::error!("{} for word {id} crashed: {join}", kind.label());
-            mark_failed(&state, id, kind);
+            mark_failed(&state, id, kind, &anyhow::anyhow!("{join}"));
         }
     }
 }
@@ -107,19 +127,17 @@ pub fn start_image(state: &AppState, id: i64) -> AppResult<bool> {
     Ok(claimed)
 }
 
-/// A freshly saved word: examples first, then the picture. Running both CLIs at once on a
-/// small server makes each of them several times slower, so they take turns.
+/// A freshly saved word: examples and the picture at once. The examples are an API call, so
+/// they don't compete with Codex for the server's CPU, and a rate-limited one doesn't hold
+/// up the picture.
 pub fn start_new_word(state: &AppState, id: i64) -> AppResult<()> {
     let claimed = state.db.conn().execute(
-        "UPDATE words SET examples_status = 'pending', image_status = 'pending' WHERE id = ?1",
+        "UPDATE words SET examples_status = 'pending', examples_error = NULL, image_status = 'pending' WHERE id = ?1",
         [id],
     )?;
     if claimed == 1 {
-        let s = state.clone();
-        tokio::spawn(async move {
-            run_guarded(s.clone(), id, Kind::Examples, run_examples(s.clone(), id)).await;
-            run_guarded(s.clone(), id, Kind::Image, run_image(s, id)).await;
-        });
+        spawn_examples(state, id);
+        spawn_image(state, id);
     }
     Ok(())
 }

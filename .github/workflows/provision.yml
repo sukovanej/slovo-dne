@@ -1,6 +1,6 @@
 name: Provision
 
-# One-time (and safe to re-run) server setup: Caddy, firewall, swap, app user, Claude and Codex CLIs,
+# One-time (and safe to re-run) server setup: Caddy, firewall, swap, app user, Codex CLI,
 # systemd unit, nightly backup. After the first run, log Codex in once: `mise run codex-login`.
 on:
   workflow_dispatch:

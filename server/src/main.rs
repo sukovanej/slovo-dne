@@ -86,15 +86,9 @@ async fn main() -> anyhow::Result<()> {
         .user_agent("slovo-dne/1.0")
         .timeout(std::time::Duration::from_secs(30))
         .build()?;
-    let ai = ai::Ai::new(cfg.ai.clone(), http.clone(), cfg.data_dir.join("ai-workdir"));
+    let ai = ai::Ai::new(cfg.ai.clone())?;
     tracing::info!("images: {:?}", cfg.images);
-    tracing::info!("AI backend: {:?}", match &cfg.ai {
-        config::AiBackend::Cli { model, token, .. } => {
-            format!("cli ({model}, token {})", if token.is_some() { "set" } else { "from CLI login" })
-        }
-        config::AiBackend::Api { model, .. } => format!("api ({model})"),
-        config::AiBackend::Mock => "mock".into(),
-    });
+    tracing::info!("AI backend: {:?}", cfg.ai);
     let images_dir = images::images_dir(&cfg.data_dir);
     std::fs::create_dir_all(&images_dir)?;
     let bind = cfg.bind.clone();
@@ -236,20 +230,5 @@ async fn static_file(uri: Uri) -> Response {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn at(day: u32, h: u32, m: u32) -> chrono::NaiveDateTime {
-        NaiveDate::from_ymd_opt(2026, 12, day).unwrap().and_hms_opt(h, m, 0).unwrap()
-    }
-
-    #[test]
-    fn day_turns_over_at_two() {
-        let d = |day| NaiveDate::from_ymd_opt(2026, 12, day).unwrap();
-        assert_eq!(day_of(at(6, 0, 28)), d(5), "just after midnight still counts for yesterday");
-        assert_eq!(day_of(at(6, 1, 59)), d(5));
-        assert_eq!(day_of(at(6, 2, 0)), d(6));
-        assert_eq!(day_of(at(5, 23, 59)), d(5));
-        assert_eq!(day_of(at(6, 12, 0)), d(6));
-    }
-}
+#[path = "tests/main.rs"]
+mod tests;

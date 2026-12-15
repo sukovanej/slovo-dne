@@ -129,6 +129,8 @@ export interface WordDetail extends WordSummary {
   examples_de: Example[];
   examples_es: Example[];
   examples_status: JobStatus;
+  /** Why the examples failed, in Czech ("Gemini: přetížené (503)"); null unless they failed. */
+  examples_error: string | null;
   /** What to draw; empty means a scene built from the word itself. */
   image_prompt: string;
   /** The extra wishes the last drawing was asked with. */

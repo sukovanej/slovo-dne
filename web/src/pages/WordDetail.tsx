@@ -65,7 +65,7 @@ export default function WordDetail() {
         if (before.image_status === "pending" && next.image_status === "failed")
           toast("Obrázek se nepovedl. Zkus to znovu.", "error");
         if (before.examples_status === "pending" && next.examples_status === "failed")
-          toast("Příklady se nepovedly. Zkus to znovu.", "error");
+          toast(`Příklady se nepovedly${next.examples_error ? ` (${next.examples_error})` : ""}. Zkus to znovu.`, "error");
       } catch {
         /* keep polling */
       }
@@ -375,6 +375,7 @@ export default function WordDetail() {
               <Icon name="alert" size={18} />
               <span>
                 Příklady se nepovedly.{" "}
+                <Show when={word().examples_error}>{(why) => <span>{why()}. </span>}</Show>
                 <button class="link" onClick={rewrite}>
                   Zkusit znovu
                 </button>

@@ -1,6 +1,7 @@
 use std::{env, path::PathBuf};
 
 use anyhow::{bail, Context, Result};
+use genai::{adapter::AdapterKind, chat::ReasoningEffort};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -33,15 +34,92 @@ pub struct AllowedUser {
     pub name: String,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub enum AiBackend {
-    /// Shells out to the Claude Code CLI (`claude -p`). The token (from `claude setup-token`) is passed
-    /// only to that subprocess as CLAUDE_CODE_OAUTH_TOKEN.
-    Cli { bin: String, model: String, token: Option<String> },
-    /// Calls the Messages API with ANTHROPIC_API_KEY.
-    Api { key: String, model: String },
+    /// LLM APIs through genai, tried in order: each later one is the fallback for the ones before.
+    Llm(Vec<Llm>),
     /// Canned data for local development.
     Mock,
+}
+
+/// One LLM API: Groq, OpenRouter, Gemini or Anthropic.
+#[derive(Clone)]
+pub struct Llm {
+    pub provider: AdapterKind,
+    /// The provider's own model id.
+    pub model: String,
+    pub key: String,
+    pub reasoning: ReasoningEffort,
+}
+
+impl AiBackend {
+    pub fn from_env() -> Result<Self> {
+        Self::from_vars(|name| env::var(name).ok().filter(|v| !v.is_empty()))
+    }
+
+    /// AI_BACKEND names the providers in order, e.g. "gemini,groq" or "mock". AI_MODEL and
+    /// AI_REASONING (none, low, medium, high) override the first provider's default model and
+    /// effort, how hard the model thinks before answering.
+    fn from_vars(var: impl Fn(&str) -> Option<String>) -> Result<Self> {
+        let names = var("AI_BACKEND").unwrap_or_else(|| "gemini,groq".into());
+        if names == "mock" {
+            return Ok(AiBackend::Mock);
+        }
+        let reasoning = match var("AI_REASONING").as_deref() {
+            None => None,
+            Some("none") => Some(ReasoningEffort::Zero),
+            Some("low") => Some(ReasoningEffort::Low),
+            Some("medium") => Some(ReasoningEffort::Medium),
+            Some("high") => Some(ReasoningEffort::High),
+            Some(other) => bail!("unknown AI_REASONING {other:?} (expected none, low, medium or high)"),
+        };
+        let mut chain = Vec::new();
+        for (i, name) in names.split(',').map(str::trim).enumerate() {
+            let (provider, key_var, model, default_reasoning) = match name {
+                "groq" => (AdapterKind::Groq, "GROQ_API_KEY", "openai/gpt-oss-120b", ReasoningEffort::Low),
+                // Free. Even at low effort it reasons past the token budget, and without reasoning
+                // its answers were better than gpt-oss's.
+                "openrouter" => (
+                    AdapterKind::OpenRouter,
+                    "OPENROUTER_API_KEY",
+                    "nvidia/nemotron-3.5-super-vl:free",
+                    ReasoningEffort::Zero,
+                ),
+                // Free tier, but Google may use free-tier prompts to improve its products. Flash-Lite
+                // because gemini-3.8-flash was answering 503 "high demand" or hanging.
+                "gemini" => (AdapterKind::Gemini, "GEMINI_API_KEY", "gemini-3.5-flash-lite", ReasoningEffort::Low),
+                "anthropic" => (AdapterKind::Anthropic, "ANTHROPIC_API_KEY", "claude-haiku-5-5", ReasoningEffort::Low),
+                other => bail!("unknown AI_BACKEND entry {other:?} (expected groq, openrouter, gemini or anthropic, or just mock)"),
+            };
+            let first = i == 0;
+            chain.push(Llm {
+                provider,
+                model: var("AI_MODEL").filter(|_| first).unwrap_or_else(|| model.into()),
+                key: var(key_var).with_context(|| format!("AI_BACKEND {name} needs {key_var}"))?,
+                reasoning: reasoning.clone().filter(|_| first).unwrap_or(default_reasoning),
+            });
+        }
+        Ok(AiBackend::Llm(chain))
+    }
+}
+
+/// Leaves the API keys out of logs.
+impl std::fmt::Debug for Llm {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} ({}, reasoning {})", self.provider, self.model, self.reasoning)
+    }
+}
+
+impl std::fmt::Debug for AiBackend {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            AiBackend::Llm(chain) => {
+                let names: Vec<String> = chain.iter().map(|l| format!("{l:?}")).collect();
+                write!(f, "{}", names.join(", falling back to "))
+            }
+            AiBackend::Mock => write!(f, "mock"),
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -71,22 +149,7 @@ pub struct Config {
 impl Config {
     pub fn from_env() -> Result<Self> {
         let allowed = parse_allowed(&env::var("ALLOWED_USERS").context("ALLOWED_USERS is required")?)?;
-        let ai = match env::var("AI_BACKEND").unwrap_or_else(|_| "cli".into()).as_str() {
-            "cli" => AiBackend::Cli {
-                bin: env::var("CLAUDE_BIN").unwrap_or_else(|_| "claude".into()),
-                model: env::var("CLAUDE_MODEL").unwrap_or_else(|_| "haiku".into()),
-                token: env::var("CLAUDE_TOKEN")
-                    .or_else(|_| env::var("CLAUDE_CODE_OAUTH_TOKEN"))
-                    .ok()
-                    .filter(|t| !t.is_empty()),
-            },
-            "api" => AiBackend::Api {
-                key: env::var("ANTHROPIC_API_KEY").context("AI_BACKEND=api needs ANTHROPIC_API_KEY")?,
-                model: env::var("CLAUDE_MODEL").unwrap_or_else(|_| "claude-haiku-5-5".into()),
-            },
-            "mock" => AiBackend::Mock,
-            other => bail!("unknown AI_BACKEND {other:?} (expected cli, api or mock)"),
-        };
+        let ai = AiBackend::from_env()?;
         Ok(Config {
             bind: env::var("BIND").unwrap_or_else(|_| "127.0.0.1:3000".into()),
             public_url: env::var("PUBLIC_URL")
@@ -154,15 +217,5 @@ fn parse_allowed(raw: &str) -> Result<Vec<AllowedUser>> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn parses_allowed_users() {
-        let users = parse_allowed("A@x.cz:de:Bob, b@y.cz:es:Alice").unwrap();
-        assert_eq!(users.len(), 2);
-        assert_eq!(users[0].email, "a@x.cz");
-        assert_eq!(users[1].learning, Lang::Es);
-        assert!(parse_allowed("a@x.cz:fr:X").is_err());
-    }
-}
+#[path = "tests/config.rs"]
+mod tests;

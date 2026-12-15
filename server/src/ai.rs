@@ -1,13 +1,18 @@
-//! Word suggestions and enrichment via Claude Haiku.
+//! Word suggestions and enrichment through an LLM API.
 //!
-//! Three backends: the Claude Code CLI (`claude -p`), the Messages API, or canned mock data.
+//! Two backends: a model behind genai (Groq or Anthropic), or canned mock data.
 
-use std::{path::PathBuf, time::Duration};
+use std::time::Duration;
 
 use anyhow::{anyhow, bail, Context, Result};
+use genai::{
+    adapter::AdapterKind,
+    chat::{ChatMessage, ChatOptions, ChatRequest, ChatResponse, JsonSpec, ReasoningEffort, StopReason},
+    resolver::{AuthData, AuthResolver},
+    ModelIden,
+};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Value};
-use tokio::process::Command;
 
 use crate::{
     config::AiBackend,
@@ -53,11 +58,40 @@ pub struct Enrichment {
 #[derive(Clone)]
 pub struct Ai {
     backend: AiBackend,
-    http: reqwest::Client,
-    workdir: PathBuf,
-    /// One `claude` process at a time: on a small server two at once each run several times slower.
-    cli_slots: std::sync::Arc<tokio::sync::Semaphore>,
+    /// Tried in order until one answers.
+    providers: Vec<Provider>,
+    /// One request at a time. Groq's free plan allows 8K tokens a minute and one enrichment
+    /// takes most of that, so parallel calls would only trade places in the 429 queue.
+    slots: std::sync::Arc<tokio::sync::Semaphore>,
 }
+
+#[derive(Clone)]
+struct Provider {
+    client: genai::Client,
+    model: ModelIden,
+    reasoning: ReasoningEffort,
+}
+
+/// What one kind of call may spend.
+#[derive(Clone, Copy)]
+struct Budget {
+    /// Output tokens. Groq may count this allowance, not only what is used, against the free
+    /// plan's 8K tokens a minute, so each call asks for what it needs and no more.
+    max_tokens: u32,
+    /// The longest one request may take.
+    request_timeout: Duration,
+    /// The call to one provider, queueing and retries included, ends by then.
+    deadline: Duration,
+}
+
+/// The user is waiting, so each provider gets 20 s before the next one is asked. Answers
+/// measured about 150 to 350 tokens in 1 to 6 s.
+const SUGGEST: Budget =
+    Budget { max_tokens: 1500, request_timeout: Duration::from_secs(15), deadline: Duration::from_secs(20) };
+/// Runs in the background. A verb's two conjugation tables plus reasoning measured about 1100.
+const ENRICH: Budget =
+    Budget { max_tokens: 5000, request_timeout: Duration::from_secs(120), deadline: Duration::from_secs(180) };
+const MAX_RETRIES: u32 = 4;
 
 const SYSTEM: &str = "You are a careful lexicographer helping a Czech couple learn German and Spanish. \
 One of them learns German, the other Spanish, and both speak Czech natively. \
@@ -68,8 +102,30 @@ Prefer common, everyday usage. Every note or explanation you write is in Czech, 
 or Spanish, because the reader is Czech. Answer only with the requested JSON.";
 
 impl Ai {
-    pub fn new(backend: AiBackend, http: reqwest::Client, workdir: PathBuf) -> Self {
-        Ai { backend, http, workdir, cli_slots: std::sync::Arc::new(tokio::sync::Semaphore::new(1)) }
+    pub fn new(backend: AiBackend) -> Result<Self> {
+        // Its own HTTP client: the shared one times out after 30 s, and a slow model writing a
+        // full enrichment can take longer than that.
+        let http = reqwest::Client::builder()
+            .user_agent("slovo-dne/1.0")
+            .timeout(Duration::from_secs(120))
+            .build()?;
+        let chain = match &backend {
+            AiBackend::Llm(chain) => chain.as_slice(),
+            AiBackend::Mock => &[],
+        };
+        let providers = chain
+            .iter()
+            .map(|llm| {
+                let key = llm.key.clone();
+                let client = genai::Client::builder()
+                    .with_reqwest(http.clone())
+                    .with_auth_resolver(AuthResolver::from_resolver_fn(move |_| Ok(Some(AuthData::from_single(key)))))
+                    .build()?;
+                let model = ModelIden::new(llm.provider, llm.model.as_str());
+                anyhow::Ok(Provider { client, model, reasoning: llm.reasoning.clone() })
+            })
+            .collect::<Result<_>>()?;
+        Ok(Ai { backend, providers, slots: std::sync::Arc::new(tokio::sync::Semaphore::new(1)) })
     }
 
     pub async fn suggest(&self, cs: &str, hint: Option<&str>) -> Result<Suggestions> {
@@ -105,7 +161,7 @@ impl Ai {
             "required": ["de", "es", "image_prompt", "category"],
             "additionalProperties": false
         });
-        let mut s: Suggestions = self.run(&prompt, shape, schema).await?;
+        let mut s: Suggestions = self.run("suggestions", &prompt, shape, schema, SUGGEST).await?;
         for c in s.de.iter_mut().chain(s.es.iter_mut()) {
             c.term = article_first(&c.term);
         }
@@ -119,156 +175,289 @@ impl Ai {
             return Ok(mock_enrichment(cs, de, es, category));
         }
         let grammar = grammar_task(category);
+        let class = category.map(|c| format!(" ({})", json!(c))).unwrap_or_default();
         let prompt = format!(
             "Word of the day. Czech: \"{cs}\". German: \"{de}\". Spanish: \"{es}\".\n\n\
              Produce:\n\
              - examples_de: exactly 3 natural German example sentences using \"{de}\", simple A2-B1 level, \
-               each with its Czech translation in `cs`.\n\
+               each with its translation into natural, grammatical Czech in `cs`. Translate the whole \
+               sentence, the word itself included: no German or Spanish words in `cs`. Czech has no \
+               articles, so never add \"ten\" or \"ta\" where German or Spanish has one.\n\
              - examples_es: exactly 3 natural Spanish example sentences using \"{es}\", same rules.\n\
              - distractors_cs, distractors_de, distractors_es: exactly 4 wrong answers each for a \
-               multiple-choice quiz, in that language. They must be real words of the same word class, \
-               plausible but clearly different in meaning (not synonyms). Nouns keep their article.\n\
+               multiple-choice quiz, in that language. They must be real, common dictionary words of the \
+               same word class as the word of the day{class}, plausible but clearly different in meaning \
+               (not synonyms). German and Spanish nouns keep their article; other word classes take none.\n\
              {grammar}"
         );
         let shape = serde_json::to_string(&example_enrichment()).expect("the example serializes");
-        let mut e: Enrichment = self.run(&prompt, &shape, enrichment_schema()).await?;
+        let mut e: Enrichment = self.run("enrichment", &prompt, &shape, enrichment_schema(), ENRICH).await?;
         for d in e.distractors_de.iter_mut().chain(e.distractors_es.iter_mut()) {
             *d = article_first(d);
         }
         Ok(e)
     }
 
-    /// `shape` is a compact JSON example of the expected answer; `schema` is the strict version.
-    async fn run<T: DeserializeOwned>(&self, prompt: &str, shape: &str, schema: Value) -> Result<T> {
-        let decode = |value: Value| -> Result<T> {
-            serde_json::from_value(value.clone())
-                .with_context(|| format!("AI output did not match the schema: {value}"))
-        };
-        match &self.backend {
-            AiBackend::Cli { bin, model, token } => {
-                // Plain JSON first: one model request. `--json-schema` makes the CLI do a second
-                // round trip, so it is only the fallback when the plain answer doesn't parse.
-                let plain = format!("{prompt}\n\nReply with only a JSON object of this shape, no code fence: {shape}");
-                let first = self.run_cli(bin, model, token.as_deref(), &plain, None).await.and_then(decode);
-                match first {
-                    Ok(v) => Ok(v),
-                    Err(e) => {
-                        tracing::warn!("plain JSON answer unusable, retrying with schema: {e:#}");
-                        decode(self.run_cli(bin, model, token.as_deref(), prompt, Some(&schema)).await?)
-                    }
+    /// Asks each provider in turn until one gives a usable answer. Any failure moves on to the
+    /// next: an outage, a timeout, a cut-off or malformed answer. When all fail, the error is
+    /// an [`AiFailed`] that says why each one did.
+    async fn run<T: DeserializeOwned>(
+        &self,
+        name: &str,
+        prompt: &str,
+        shape: &str,
+        schema: Value,
+        budget: Budget,
+    ) -> Result<T> {
+        if self.providers.is_empty() {
+            bail!("mock backend has no generic run");
+        }
+        let mut failures = Vec::new();
+        for (i, provider) in self.providers.iter().enumerate() {
+            match self.run_on(provider, name, prompt, shape, schema.clone(), budget).await {
+                Ok(answer) => return Ok(answer),
+                Err(Failure { reason, detail }) => {
+                    let kind = provider.model.adapter_kind;
+                    let next = self.providers.get(i + 1).map(|p| format!(", falling back to {}", p.model.adapter_kind));
+                    tracing::warn!("{name} via {kind} failed ({reason}){}: {detail:#}", next.unwrap_or_default());
+                    failures.push((kind, reason));
                 }
             }
-            AiBackend::Api { key, model } => decode(self.run_api(key, model, prompt, &schema).await?),
-            AiBackend::Mock => bail!("mock backend has no generic run"),
         }
+        Err(AiFailed(failures).into())
     }
 
-    async fn run_cli(
+    /// `shape` is a compact JSON example of the expected answer; `schema` is the strict version.
+    /// The provider enforces the schema; the example still helps the model fill it sensibly.
+    async fn run_on<T: DeserializeOwned>(
         &self,
-        bin: &str,
-        model: &str,
-        token: Option<&str>,
+        llm: &Provider,
+        name: &str,
         prompt: &str,
-        schema: Option<&Value>,
-    ) -> Result<Value> {
-        let _slot = self.cli_slots.acquire().await?;
-        tokio::fs::create_dir_all(&self.workdir).await.ok();
-        let mut cmd = Command::new(bin);
-        if let Some(t) = token {
-            cmd.env("CLAUDE_CODE_OAUTH_TOKEN", t);
+        shape: &str,
+        schema: Value,
+        budget: Budget,
+    ) -> Result<T, Failure> {
+        let request = ChatRequest::new(vec![ChatMessage::user(format!(
+            "{prompt}\n\nReply with only a JSON object of this shape: {shape}"
+        ))])
+        .with_system(SYSTEM);
+        let options = ChatOptions::default()
+            .with_response_format(JsonSpec::new(name, schema))
+            // Reasoning adds latency and tokens and little for short structured output.
+            .with_reasoning_effort(llm.reasoning.clone())
+            .with_max_tokens(budget.max_tokens);
+        let response = self.chat(llm, request, &options, budget).await?;
+        log_usage(name, &llm.model, &response);
+        match &response.stop_reason {
+            Some(StopReason::MaxTokens(_)) => {
+                return Err(Failure::new(Reason::CutOff, anyhow!("cut off at {} tokens", budget.max_tokens)));
+            }
+            Some(StopReason::ContentFilter(why)) => {
+                return Err(Failure::new(Reason::Refused, anyhow!("the model refused to answer ({why})")));
+            }
+            _ => {}
         }
-        // Skip update checks, telemetry and other startup traffic: on a 1-vCPU server this
-        // halves the time before the CLI even sends the request (about 20 s down to 10 s).
-        cmd.env("DISABLE_AUTOUPDATER", "1")
-            .env("DISABLE_TELEMETRY", "1")
-            .env("DISABLE_ERROR_REPORTING", "1")
-            .env("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1");
-        if let Some(schema) = schema {
-            cmd.args(["--json-schema", &schema.to_string()]);
-        }
-        let child = cmd
-            .current_dir(&self.workdir)
-            .arg("-p")
-            .arg(prompt)
-            .args(["--model", model])
-            // Thinking roughly doubles latency here and adds nothing for short structured output.
-            .args(["--effort", "low"])
-            .args(["--output-format", "json"])
-            // Our own short system prompt replaces Claude Code's; no tools, settings, CLAUDE.md
-            // or dynamic sections (date, cwd, git status) are sent. About 650 input tokens per call.
-            .args(["--system-prompt", SYSTEM])
-            .args(["--tools", ""])
-            .args(["--setting-sources", ""])
-            .arg("--exclude-dynamic-system-prompt-sections")
-            .arg("--no-session-persistence")
-            .stdin(std::process::Stdio::null())
-            .kill_on_drop(true)
-            .output();
-        let out = tokio::time::timeout(Duration::from_secs(120), child)
-            .await
-            .map_err(|_| anyhow!("claude CLI timed out"))?
-            .with_context(|| format!("could not start {bin}"))?;
-        let stdout = String::from_utf8_lossy(&out.stdout);
-        let parsed: CliResult = serde_json::from_str(stdout.trim()).with_context(|| {
-            format!(
-                "unexpected claude CLI output (exit {}): {} {}",
-                out.status,
-                truncate(&stdout, 500),
-                truncate(&String::from_utf8_lossy(&out.stderr), 500)
-            )
-        })?;
-        if parsed.is_error {
-            bail!("claude CLI error: {}", parsed.result.unwrap_or_default());
-        }
-        if let Some(v) = parsed.structured_output.filter(|v| !v.is_null()) {
-            return Ok(v);
-        }
-        parse_json_text(parsed.result.as_deref().unwrap_or_default())
+        let bad_answer = |e| Failure::new(Reason::BadAnswer, e);
+        let value = parse_json_text(response.first_text().unwrap_or_default()).map_err(bad_answer)?;
+        serde_json::from_value(value.clone())
+            .map_err(|e| bad_answer(anyhow!(e).context(format!("AI output did not match the schema: {value}"))))
     }
 
-    async fn run_api(&self, key: &str, model: &str, prompt: &str, schema: &Value) -> Result<Value> {
-        let body = json!({
-            "model": model,
-            "max_tokens": 8000,
-            "system": SYSTEM,
-            "messages": [{ "role": "user", "content": prompt }],
-            "output_config": {
-                "effort": "low",
-                "format": { "type": "json_schema", "schema": schema }
+    /// One request, retried on rate limits, server errors and dropped connections until the
+    /// budget's deadline. Time spent queueing behind another call counts too.
+    async fn chat(&self, llm: &Provider, request: ChatRequest, options: &ChatOptions, budget: Budget) -> Result<ChatResponse, Failure> {
+        let deadline = tokio::time::Instant::now() + budget.deadline;
+        let mut attempt = 0;
+        loop {
+            let result = {
+                let _slot = match tokio::time::timeout_at(deadline, self.slots.acquire()).await {
+                    Ok(slot) => slot.map_err(|e| Failure::new(Reason::Other, e.into()))?,
+                    Err(_) => {
+                        let busy = anyhow!("waited {} s for another AI request", budget.deadline.as_secs());
+                        return Err(Failure::new(Reason::Busy, busy));
+                    }
+                };
+                let call = llm.client.exec_chat(llm.model.clone(), request.clone(), Some(options));
+                tokio::time::timeout(budget.request_timeout, call).await.map_err(|_| {
+                    let slow = anyhow!("no answer within {} s", budget.request_timeout.as_secs());
+                    Failure::new(Reason::TimedOut, slow)
+                })?
+            };
+            let error = match result {
+                Ok(response) => return Ok(response),
+                Err(e) => e,
+            };
+            let wait = retry_after(&error);
+            if !retryable(&error) || attempt >= MAX_RETRIES {
+                return Err(Failure::new(Reason::of(&error, wait), error.into()));
             }
-        });
-        let resp: Value = self
-            .http
-            .post("https://api.anthropic.com/v1/messages")
-            .header("x-api-key", key)
-            .header("anthropic-version", "2026-10-21")
-            .json(&body)
-            .timeout(Duration::from_secs(120))
-            .send()
-            .await?
-            .error_for_status()?
-            .json()
-            .await?;
-        if resp["stop_reason"] == "refusal" {
-            bail!("model refused the request");
+            let wait = wait.unwrap_or(Duration::from_secs(2 << attempt));
+            if tokio::time::Instant::now() + wait > deadline {
+                return Err(Failure::new(Reason::of(&error, Some(wait)), error.into()));
+            }
+            tracing::warn!("{} failed ({}), retrying in {:.1} s", llm.model.adapter_kind, why(&error), wait.as_secs_f64());
+            tokio::time::sleep(wait).await;
+            attempt += 1;
         }
-        let text: String = resp["content"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|b| b["type"] == "text")
-            .filter_map(|b| b["text"].as_str())
-            .collect();
-        parse_json_text(&text)
     }
 }
 
-#[derive(Deserialize)]
-struct CliResult {
-    #[serde(default)]
-    is_error: bool,
-    result: Option<String>,
-    structured_output: Option<Value>,
+/// Why a call to one provider failed, in words the person can act on. Shown on the page, so it
+/// never carries response bodies or keys.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Reason {
+    /// 429, with how long the provider asked to wait.
+    RateLimited(Option<Duration>),
+    /// 503 or 529.
+    Overloaded(u16),
+    /// Any other 5xx.
+    ServerError(u16),
+    /// 401 or 403.
+    BadKey(u16),
+    /// Any other 4xx, such as an unknown model.
+    Rejected(u16),
+    /// The connection failed before an answer.
+    Unreachable,
+    TimedOut,
+    /// Another AI request held the line until the deadline.
+    Busy,
+    Refused,
+    CutOff,
+    /// Not JSON, or JSON that doesn't fit the schema.
+    BadAnswer,
+    Other,
+}
+
+impl Reason {
+    fn of(error: &genai::Error, wait: Option<Duration>) -> Self {
+        match error.status().map(|s| s.as_u16()) {
+            Some(429) => Reason::RateLimited(wait),
+            Some(code @ (503 | 529)) => Reason::Overloaded(code),
+            Some(code @ 500..=599) => Reason::ServerError(code),
+            Some(code @ (401 | 403)) => Reason::BadKey(code),
+            // Gemini answers a bad key with 400 INVALID_ARGUMENT.
+            Some(400) if body(error).is_some_and(|b| b.contains("API_KEY_INVALID")) => Reason::BadKey(400),
+            Some(code @ 400..=499) => Reason::Rejected(code),
+            Some(_) => Reason::Other,
+            None => match error {
+                genai::Error::WebModelCall { webc_error: genai::webc::Error::Reqwest(e), .. }
+                | genai::Error::WebAdapterCall { webc_error: genai::webc::Error::Reqwest(e), .. } => {
+                    if e.is_timeout() { Reason::TimedOut } else { Reason::Unreachable }
+                }
+                _ => Reason::Other,
+            },
+        }
+    }
+}
+
+impl std::fmt::Display for Reason {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Reason::RateLimited(Some(wait)) => write!(f, "vyčerpaný limit požadavků, znovu za {} s", wait.as_secs_f64().ceil()),
+            Reason::RateLimited(None) => write!(f, "vyčerpaný limit požadavků"),
+            Reason::Overloaded(code) => write!(f, "přetížené ({code})"),
+            Reason::ServerError(code) => write!(f, "chyba serveru ({code})"),
+            Reason::BadKey(code) => write!(f, "neplatný klíč API ({code})"),
+            Reason::Rejected(code) => write!(f, "odmítlo požadavek ({code})"),
+            Reason::Unreachable => write!(f, "nedostupné"),
+            Reason::TimedOut => write!(f, "neodpovědělo včas"),
+            Reason::Busy => write!(f, "příliš dlouho čekalo na jiný požadavek"),
+            Reason::Refused => write!(f, "model odmítl odpovědět"),
+            Reason::CutOff => write!(f, "odpověď byla useknutá"),
+            Reason::BadAnswer => write!(f, "odpověď neměla správný formát"),
+            Reason::Other => write!(f, "neznámá chyba"),
+        }
+    }
+}
+
+/// The body of a failed HTTP response.
+fn body(error: &genai::Error) -> Option<&str> {
+    match error {
+        genai::Error::HttpError { body, .. } => Some(body),
+        genai::Error::WebModelCall { webc_error: genai::webc::Error::ResponseFailedStatus { body, .. }, .. }
+        | genai::Error::WebAdapterCall { webc_error: genai::webc::Error::ResponseFailedStatus { body, .. }, .. } => {
+            Some(body)
+        }
+        _ => None,
+    }
+}
+
+/// Every provider failed. Displays as the summary for the page:
+/// "Gemini: přetížené (503); Groq: vyčerpaný limit požadavků, znovu za 20 s".
+#[derive(Debug)]
+pub struct AiFailed(pub Vec<(AdapterKind, Reason)>);
+
+impl AiFailed {
+    /// The summary for the page, if `error` came from the AI.
+    pub fn summary(error: &anyhow::Error) -> Option<String> {
+        error.chain().find_map(|e| e.downcast_ref::<AiFailed>()).map(ToString::to_string)
+    }
+}
+
+impl std::fmt::Display for AiFailed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let parts: Vec<String> = self.0.iter().map(|(kind, reason)| format!("{kind}: {reason}")).collect();
+        write!(f, "{}", parts.join("; "))
+    }
+}
+
+impl std::error::Error for AiFailed {}
+
+/// One provider's failure: the reason for the page and the details for the log.
+struct Failure {
+    reason: Reason,
+    detail: anyhow::Error,
+}
+
+impl Failure {
+    fn new(reason: Reason, detail: anyhow::Error) -> Self {
+        Failure { reason, detail }
+    }
+}
+
+/// Rate limits, overloaded or failing servers, and connections that broke before an answer.
+fn retryable(error: &genai::Error) -> bool {
+    match error.status() {
+        Some(status) => matches!(status.as_u16(), 429 | 500 | 502 | 503 | 504 | 529),
+        None => match error {
+            genai::Error::WebModelCall { webc_error: genai::webc::Error::Reqwest(e), .. }
+            | genai::Error::WebAdapterCall { webc_error: genai::webc::Error::Reqwest(e), .. } => {
+                e.is_connect() || e.is_timeout() || e.is_request() || e.is_body()
+            }
+            _ => false,
+        },
+    }
+}
+
+/// The HTTP status, or for a broken connection the underlying error.
+fn why(error: &genai::Error) -> String {
+    match (error.status(), error) {
+        (Some(status), _) => status.to_string(),
+        (None, genai::Error::WebModelCall { webc_error, .. } | genai::Error::WebAdapterCall { webc_error, .. }) => {
+            truncate(&webc_error.to_string(), 200)
+        }
+        (None, other) => truncate(&other.to_string(), 200),
+    }
+}
+
+/// The provider's `retry-after` header, in seconds.
+fn retry_after(error: &genai::Error) -> Option<Duration> {
+    let seconds: f64 = error.headers()?.get("retry-after")?.to_str().ok()?.trim().parse().ok()?;
+    (seconds.is_finite() && seconds >= 0.0).then(|| Duration::from_secs_f64(seconds))
+}
+
+/// Token counts per call, to compare against the free plan's limits.
+fn log_usage(name: &str, model: &ModelIden, response: &ChatResponse) {
+    let u = &response.usage;
+    let reasoning = u.completion_tokens_details.as_ref().and_then(|d| d.reasoning_tokens);
+    tracing::info!(
+        "{name} via {}: {} prompt + {} completion tokens ({} reasoning)",
+        model.model_name,
+        u.prompt_tokens.unwrap_or_default(),
+        u.completion_tokens.unwrap_or_default(),
+        reasoning.unwrap_or_default(),
+    );
 }
 
 /// A string that must be one of the variants' serialized names.
@@ -523,82 +712,5 @@ fn mock_enrichment(cs: &str, de: &str, es: &str, category: Option<Category>) -> 
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn parses_fenced_json() {
-        let v = parse_json_text("```json\n{\"a\": 1}\n```").unwrap();
-        assert_eq!(v["a"], 1);
-        let v = parse_json_text(" {\"a\": 2} ").unwrap();
-        assert_eq!(v["a"], 2);
-    }
-
-    #[test]
-    fn moves_trailing_article_to_front() {
-        assert_eq!(article_first("Schnupfen (der)"), "der Schnupfen");
-        assert_eq!(article_first("resfriado (el)"), "el resfriado");
-        assert_eq!(article_first("der Schnupfen"), "der Schnupfen");
-        assert_eq!(article_first("Guten Tag (formell)"), "Guten Tag (formell)");
-    }
-
-    #[test]
-    fn an_unknown_category_fails_the_answer() {
-        let s = serde_json::from_str::<Suggestions>(r#"{"de":[],"es":[],"image_prompt":"","category":"gerund"}"#);
-        assert!(s.is_err(), "so the schema retry gets a chance");
-    }
-
-    #[test]
-    fn the_example_answer_parses() {
-        let shape = serde_json::to_string(&example_enrichment()).unwrap();
-        assert!(shape.contains(r#""present":{"first_singular":"mache","second_singular":"machst""#), "{shape}");
-        assert!(shape.contains(r#""gender_de":null"#), "{shape}");
-        let e: Enrichment = serde_json::from_str(&shape).unwrap();
-        assert_eq!(e.grammar.conjugation_es.unwrap().perfect.unwrap().third_singular, "ha hecho");
-        let noun = |gender_de: Value| {
-            serde_json::from_value::<Enrichment>(json!({
-                "examples_de": [], "examples_es": [], "distractors_cs": [], "distractors_de": [],
-                "distractors_es": [], "category": "noun", "gender_de": gender_de, "gender_es": "feminine_with_el",
-                "conjugation_de": null, "conjugation_es": null
-            }))
-        };
-        let n = noun(json!("plural")).unwrap();
-        assert_eq!((n.grammar.gender_de, n.grammar.gender_es), (Some(GermanGender::Plural), Some(SpanishGender::FeminineWithEl)));
-        assert!(noun(json!("")).is_err(), "no gender is null");
-        let adjective: Enrichment = serde_json::from_value(json!({
-            "examples_de": [], "examples_es": [], "distractors_cs": [], "distractors_de": [],
-            "distractors_es": [], "category": "adjective", "gender_de": null, "gender_es": null,
-            "conjugation_de": null, "conjugation_es": null,
-            "comparison_de": { "comparative": "müder", "superlative": "am müdesten" },
-            "agreement_es": { "masculine_singular": "cansado", "feminine_singular": "cansada",
-                              "masculine_plural": "cansados", "feminine_plural": "cansadas" },
-            "case_de": null, "word_order_de": null
-        }))
-        .unwrap();
-        assert_eq!(adjective.grammar.comparison_de.unwrap().superlative, "am müdesten");
-    }
-
-    #[test]
-    fn the_prompt_names_every_variant() {
-        let task = grammar_task(None);
-        let names = Category::ALL
-            .iter()
-            .map(|c| json!(c))
-            .chain(GermanGender::ALL.iter().map(|g| json!(g)))
-            .chain(SpanishGender::ALL.iter().map(|g| json!(g)))
-            .chain(GermanCase::ALL.iter().map(|c| json!(c)))
-            .chain(WordOrder::ALL.iter().map(|o| json!(o)));
-        for name in names {
-            assert!(task.contains(&name.to_string()), "{name} missing from the prompt");
-        }
-    }
-
-    #[test]
-    fn parses_cli_result_shape() {
-        let r: CliResult = serde_json::from_str(
-            r#"{"type":"result","is_error":false,"result":"","structured_output":{"de":[],"es":[]}}"#,
-        )
-        .unwrap();
-        assert!(r.structured_output.is_some());
-    }
-}
+#[path = "tests/ai.rs"]
+mod tests;

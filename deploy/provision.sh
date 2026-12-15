@@ -21,7 +21,7 @@ if ! command -v caddy >/dev/null; then
 fi
 
 if [ ! -f /swapfile ]; then
-  echo "==> 1 GB swap (small server; the Claude and Codex CLIs need headroom)"
+  echo "==> 1 GB swap (small server; the Codex CLI needs headroom)"
   fallocate -l 1G /swapfile
   chmod 600 /swapfile
   mkswap /swapfile >/dev/null
@@ -41,12 +41,6 @@ install -d -o slovo -g slovo -m 750 /var/lib/slovo
 install -d -m 755 /opt/slovo
 install -d -m 700 /etc/slovo
 install -d -m 700 /var/backups/slovo
-
-echo "==> Claude Code CLI (for the slovo user)"
-if [ ! -x /var/lib/slovo/.local/bin/claude ]; then
-  sudo -u slovo -H bash -c 'curl -fsSL https://claude.ai/install.sh | bash'
-fi
-sudo -u slovo -H /var/lib/slovo/.local/bin/claude --version
 
 # Pinned: the server relies on `codex exec` flags and the generated_images layout of this release.
 CODEX_RELEASE=rust-v0.170.0

@@ -7,7 +7,7 @@ zig = "0.17"
 sccache = "0.21.0"
 
 [env]
-# Secrets live in .env (gitignored): CLAUDE_TOKEN, BOB_EMAIL, ALICE_EMAIL,
+# Secrets live in .env (gitignored): GEMINI_API_KEY, GROQ_API_KEY, BOB_EMAIL, ALICE_EMAIL,
 # GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, DEPLOY_HOST.
 _.file = ".env"
 # sccache keeps compiled crates in one cache that every checkout and worktree shares.
@@ -19,7 +19,7 @@ DATA_DIR = "{{config_root}}/.data"
 DOMAIN = "slovo.example.com"
 # The day you started; the word list shows every day since then that still lacks a word.
 START_DATE = "2026-01-01"
-# mock = canned AI output; set AI_BACKEND=cli in .env to call Haiku through the claude CLI locally.
+# mock = canned AI output; set AI_BACKEND=gemini,groq in .env to call the real APIs locally.
 AI_BACKEND = "{{ env.AI_BACKEND | default(value='mock') }}"
 # mock = placeholder pictures; set IMAGE_BACKEND=codex in .env to draw with your local Codex login.
 IMAGE_BACKEND = "{{ env.IMAGE_BACKEND | default(value='mock') }}"

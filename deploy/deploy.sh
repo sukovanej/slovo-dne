@@ -7,7 +7,7 @@ cd "$(dirname "$0")/.."
 : "${DEPLOY_HOST:?Set DEPLOY_HOST in .env, e.g. DEPLOY_HOST=root@203.0.113.7}"
 : "${DOMAIN:?DOMAIN missing}"
 missing=()
-for v in CLAUDE_TOKEN BOB_EMAIL ALICE_EMAIL GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET; do
+for v in GEMINI_API_KEY GROQ_API_KEY BOB_EMAIL ALICE_EMAIL GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET; do
   [ -n "${!v:-}" ] || missing+=("$v")
 done
 if [ ${#missing[@]} -gt 0 ]; then
@@ -33,10 +33,10 @@ GOOGLE_CLIENT_SECRET="${GOOGLE_CLIENT_SECRET}"
 IMAGE_BACKEND=codex
 CODEX_BIN=/usr/local/bin/codex
 CODEX_HOME=/var/lib/slovo/.codex
-AI_BACKEND=cli
-CLAUDE_BIN=/var/lib/slovo/.local/bin/claude
-CLAUDE_MODEL=haiku
-CLAUDE_TOKEN="${CLAUDE_TOKEN}"
+# Gemini writes the best Czech; Groq answers when Gemini is down.
+AI_BACKEND=gemini,groq
+GEMINI_API_KEY="${GEMINI_API_KEY}"
+GROQ_API_KEY="${GROQ_API_KEY}"
 ENV
 
 echo "==> Uploading to ${DEPLOY_HOST}"

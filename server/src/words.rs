@@ -8,7 +8,7 @@ use rusqlite::{Connection, OptionalExtension};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 
 use crate::{
-    ai::Example,
+    ai::{self, Example},
     auth::CurrentUser,
     db,
     error::{AppError, AppResult},
@@ -60,6 +60,8 @@ pub struct WordDetail {
     examples_es: Vec<Example>,
     /// pending | done | failed
     examples_status: String,
+    /// Why the examples failed, in Czech; set only while examples_status is failed.
+    examples_error: Option<String>,
     image_url: Option<String>,
     /// none | pending | done | failed
     image_status: String,
@@ -103,7 +105,8 @@ fn json_column<T: DeserializeOwned>(r: &rusqlite::Row, idx: usize) -> rusqlite::
 pub fn load(conn: &Connection, id: i64) -> AppResult<WordDetail> {
     conn.query_row(
         "SELECT w.id, w.date, w.cs, w.de, w.es, w.examples_de, w.examples_es, w.examples_status,
-                w.image_file, w.image_status, u.name, w.image_prompt, w.image_instructions, w.grammar
+                w.image_file, w.image_status, u.name, w.image_prompt, w.image_instructions, w.grammar,
+                w.examples_error
          FROM words w LEFT JOIN users u ON u.id = w.created_by WHERE w.id = ?1",
         [id],
         |r| {
@@ -119,6 +122,7 @@ pub fn load(conn: &Connection, id: i64) -> AppResult<WordDetail> {
                 examples_de: json_column(r, 5)?,
                 examples_es: json_column(r, 6)?,
                 examples_status: r.get(7)?,
+                examples_error: r.get(14)?,
                 image_url: image_url(r.get(8)?),
                 image_status: r.get(9)?,
                 image_prompt: r.get(11)?,
@@ -178,7 +182,8 @@ async fn suggest(
     }
     let s = state.ai.suggest(cs, req.hint.as_deref()).await.map_err(|e| {
         tracing::error!("suggest failed: {e:#}");
-        AppError::BadRequest("AI teď nefunguje. Napiš překlady ručně, nebo to zkus znovu.".into())
+        let why = ai::AiFailed::summary(&e).map(|s| format!(" ({s})")).unwrap_or_default();
+        AppError::BadRequest(format!("AI teď nefunguje{why}. Napiš překlady ručně, nebo to zkus znovu."))
     })?;
     Ok(Json(s))
 }
@@ -418,27 +423,5 @@ async fn next_image(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn by_ai() -> Classification {
-        Classification::ByAi(Grammar::Phrase)
-    }
-
-    #[test]
-    fn an_edit_keeps_only_a_picked_class() {
-        let verb = || Classification::ByPerson(Grammar::empty(Category::Verb));
-        // Nothing changed.
-        assert_eq!(reclassify(by_ai(), None, false, false), (by_ai(), false));
-        // Locking in the AI's class needs no new examples.
-        assert_eq!(reclassify(by_ai(), Some(Category::Phrase), false, false), (Classification::ByPerson(Grammar::Phrase), false));
-        // Another class, or the same class for a changed word, starts over.
-        assert_eq!(reclassify(by_ai(), Some(Category::Verb), false, false), (verb(), true));
-        assert_eq!(reclassify(by_ai(), Some(Category::Phrase), true, true), (Classification::ByPerson(Grammar::Phrase), true));
-        // A fixed translation keeps a picked class, a new Czech word doesn't.
-        assert_eq!(reclassify(verb(), None, false, true), (verb(), true));
-        assert_eq!(reclassify(verb(), None, true, true), (Classification::Unclassified, true));
-        // The AI's class is decided again for any change.
-        assert_eq!(reclassify(by_ai(), None, false, true), (Classification::Unclassified, true));
-    }
-}
+#[path = "tests/words.rs"]
+mod tests;

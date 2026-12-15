@@ -87,6 +87,11 @@ r#"
 ALTER TABLE words ADD COLUMN grammar TEXT CHECK (grammar IS NULL OR json_valid(grammar));
 ALTER TABLE words ADD COLUMN category_chosen INTEGER NOT NULL DEFAULT 0
     CHECK (category_chosen IN (0, 1) AND (category_chosen = 0 OR grammar IS NOT NULL));
+"#,
+// Why the last examples job failed, in Czech for the word page ("Gemini: přetížené (503)").
+// NULL unless examples_status is 'failed'.
+r#"
+ALTER TABLE words ADD COLUMN examples_error TEXT;
 "#];
 
 impl Db {

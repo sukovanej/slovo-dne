@@ -4,7 +4,7 @@
     {
       "name": "server",
       "runtimeExecutable": "env",
-      "runtimeArgs": ["AI_BACKEND=cli", "IMAGE_BACKEND=codex", "mise", "run", "dev:server"],
+      "runtimeArgs": ["AI_BACKEND=gemini,groq", "IMAGE_BACKEND=codex", "mise", "run", "dev:server"],
       "port": 3000
     },
     {
