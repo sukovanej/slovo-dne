@@ -1,6 +1,6 @@
 name: Release
 
-# Push a tag like v0.2.0 to build static Linux binaries (x86_64 and aarch64) and publish
+# Push a tag like v0.0.1 to build static Linux binaries (x86_64 and aarch64) and publish
 # them as a GitHub release. The tag must match the version in server/Cargo.toml.
 on:
   push:

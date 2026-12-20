@@ -107,9 +107,9 @@ The word page polls every 3 s until both are done. "Nový obrázek" draws a fres
 To release a new version, bump `version` in `server/Cargo.toml`, merge, then:
 
 ```bash
-git tag v0.2.0
+git tag v0.0.2
 ```
 
 ```bash
-git push origin v0.2.0
+git push origin v0.0.2
 ```
