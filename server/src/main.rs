@@ -8,6 +8,7 @@ mod images;
 mod jobs;
 mod quiz;
 mod stats;
+mod telemetry;
 mod words;
 
 use std::sync::Arc;
@@ -67,12 +68,7 @@ async fn main() -> anyhow::Result<()> {
         return Ok(());
     }
 
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "slovo_dne=info,tower_http=info".into()),
-        )
-        .init();
+    let telemetry = telemetry::init()?;
 
     let cfg = Config::from_env()?;
     std::fs::create_dir_all(&cfg.data_dir)
@@ -119,13 +115,18 @@ async fn main() -> anyhow::Result<()> {
         .nest_service("/images", ServeDir::new(images_dir))
         .route("/healthz", get(|| async { "ok" }))
         .fallback(static_file)
-        .layer(TraceLayer::new_for_http())
+        .layer(
+            TraceLayer::new_for_http()
+                .make_span_with(telemetry::http_span)
+                .on_response(telemetry::record_response),
+        )
         .with_state(state);
 
     let listener = tokio::net::TcpListener::bind(&bind).await?;
     tracing::info!("listening on {bind}");
-    axum::serve(listener, app).with_graceful_shutdown(shutdown()).await?;
-    Ok(())
+    let served = axum::serve(listener, app).with_graceful_shutdown(shutdown()).await;
+    telemetry.shutdown().await;
+    Ok(served?)
 }
 
 /// After an email in ALLOWED_USERS changes, the old address would linger as a second user and

@@ -9,6 +9,7 @@ use std::{collections::HashSet, future::Future, time::Duration};
 
 use anyhow::{bail, Context, Result};
 use rusqlite::OptionalExtension;
+use tracing::Instrument;
 
 use crate::{
     ai,
@@ -99,14 +100,27 @@ where
     }
 }
 
+/// Each job is a trace of its own, linked to the request that started it: a drawing outlasts
+/// that request by a minute, and a job resumed on startup has no request at all.
+fn job_span(kind: Kind, id: i64) -> tracing::Span {
+    let label = kind.label();
+    let span = tracing::info_span!(parent: None, "job", otel.name = format!("job {label}"), job.kind = label, word.id = id);
+    span.follows_from(tracing::Span::current());
+    span
+}
+
 fn spawn_examples(state: &AppState, id: i64) {
     let s = state.clone();
-    tokio::spawn(run_guarded(s.clone(), id, Kind::Examples, run_examples(s, id)));
+    let span = job_span(Kind::Examples, id);
+    let job = run_examples(s.clone(), id).instrument(span.clone());
+    tokio::spawn(run_guarded(s, id, Kind::Examples, job).instrument(span));
 }
 
 fn spawn_image(state: &AppState, id: i64) {
     let s = state.clone();
-    tokio::spawn(run_guarded(s.clone(), id, Kind::Image, run_image(s, id)));
+    let span = job_span(Kind::Image, id);
+    let job = run_image(s.clone(), id).instrument(span.clone());
+    tokio::spawn(run_guarded(s, id, Kind::Image, job).instrument(span));
 }
 
 /// Claims the word and starts generating examples. Returns false if a job is already running.

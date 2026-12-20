@@ -13,6 +13,7 @@ use genai::{
 };
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Value};
+use tracing::{field::Empty, Instrument};
 
 use crate::{
     config::AiBackend,
@@ -212,19 +213,29 @@ impl Ai {
         if self.providers.is_empty() {
             bail!("mock backend has no generic run");
         }
-        let mut failures = Vec::new();
-        for (i, provider) in self.providers.iter().enumerate() {
-            match self.run_on(provider, name, prompt, shape, schema.clone(), budget).await {
-                Ok(answer) => return Ok(answer),
-                Err(Failure { reason, detail }) => {
-                    let kind = provider.model.adapter_kind;
-                    let next = self.providers.get(i + 1).map(|p| format!(", falling back to {}", p.model.adapter_kind));
-                    tracing::warn!("{name} via {kind} failed ({reason}){}: {detail:#}", next.unwrap_or_default());
-                    failures.push((kind, reason));
+        let task = tracing::info_span!("ai", otel.name = format!("ai {name}"), ai.task = name, otel.status_code = Empty);
+        async {
+            let mut failures = Vec::new();
+            for (i, provider) in self.providers.iter().enumerate() {
+                let span = chat_span(provider, budget);
+                let answer = self.run_on(provider, name, prompt, shape, schema.clone(), budget).instrument(span.clone()).await;
+                match answer {
+                    Ok(answer) => return Ok(answer),
+                    Err(Failure { reason, detail }) => {
+                        span.record("error.type", reason.code());
+                        span.record("otel.status_description", truncate(&format!("{detail:#}"), 500));
+                        let kind = provider.model.adapter_kind;
+                        let next = self.providers.get(i + 1).map(|p| format!(", falling back to {}", p.model.adapter_kind));
+                        tracing::warn!("{name} via {kind} failed ({reason}){}: {detail:#}", next.unwrap_or_default());
+                        failures.push((kind, reason));
+                    }
                 }
             }
+            tracing::Span::current().record("otel.status_code", "error");
+            Err(AiFailed(failures).into())
         }
-        Err(AiFailed(failures).into())
+        .instrument(task)
+        .await
     }
 
     /// `shape` is a compact JSON example of the expected answer; `schema` is the strict version.
@@ -303,6 +314,46 @@ impl Ai {
     }
 }
 
+/// One call to one provider, retries included, named and described as the OpenTelemetry GenAI
+/// semantic conventions ask. `run_on` fills in the token counts and the finish reason.
+fn chat_span(llm: &Provider, budget: Budget) -> tracing::Span {
+    let model = llm.model.model_name.to_string();
+    tracing::info_span!(
+        "chat",
+        otel.name = format!("chat {model}"),
+        otel.kind = "client",
+        otel.status_description = Empty,
+        gen_ai.operation.name = "chat",
+        gen_ai.provider.name = provider_name(llm.model.adapter_kind),
+        gen_ai.request.model = model,
+        gen_ai.request.max_tokens = budget.max_tokens,
+        gen_ai.response.finish_reasons = Empty,
+        gen_ai.usage.input_tokens = Empty,
+        gen_ai.usage.output_tokens = Empty,
+        gen_ai.usage.reasoning_tokens = Empty,
+        error.type = Empty,
+    )
+}
+
+/// The semantic conventions' name for the provider, where they have one.
+fn provider_name(kind: AdapterKind) -> &'static str {
+    match kind {
+        AdapterKind::Gemini => "gcp.gemini",
+        other => other.as_lower_str(),
+    }
+}
+
+/// The semantic conventions' finish reason.
+fn finish_reason(reason: &StopReason) -> &str {
+    match reason {
+        StopReason::Completed(_) | StopReason::StopSequence(_) => "stop",
+        StopReason::MaxTokens(_) => "length",
+        StopReason::ToolCall(_) => "tool_calls",
+        StopReason::ContentFilter(_) => "content_filter",
+        StopReason::Other(other) => other,
+    }
+}
+
 /// Why a call to one provider failed, in words the person can act on. Shown on the page, so it
 /// never carries response bodies or keys.
 #[derive(Clone, Debug, PartialEq)]
@@ -330,6 +381,24 @@ pub enum Reason {
 }
 
 impl Reason {
+    /// A short, stable name for the span's `error.type`.
+    fn code(&self) -> &'static str {
+        match self {
+            Reason::RateLimited(_) => "rate_limited",
+            Reason::Overloaded(_) => "overloaded",
+            Reason::ServerError(_) => "server_error",
+            Reason::BadKey(_) => "bad_key",
+            Reason::Rejected(_) => "rejected",
+            Reason::Unreachable => "unreachable",
+            Reason::TimedOut => "timeout",
+            Reason::Busy => "busy",
+            Reason::Refused => "refused",
+            Reason::CutOff => "cut_off",
+            Reason::BadAnswer => "bad_answer",
+            Reason::Other => "_OTHER",
+        }
+    }
+
     fn of(error: &genai::Error, wait: Option<Duration>) -> Self {
         match error.status().map(|s| s.as_u16()) {
             Some(429) => Reason::RateLimited(wait),
@@ -447,10 +516,18 @@ fn retry_after(error: &genai::Error) -> Option<Duration> {
     (seconds.is_finite() && seconds >= 0.0).then(|| Duration::from_secs_f64(seconds))
 }
 
-/// Token counts per call, to compare against the free plan's limits.
+/// Token counts per call, to compare against the free plan's limits. Also recorded on the
+/// current span, the call's.
 fn log_usage(name: &str, model: &ModelIden, response: &ChatResponse) {
     let u = &response.usage;
     let reasoning = u.completion_tokens_details.as_ref().and_then(|d| d.reasoning_tokens);
+    let span = tracing::Span::current();
+    span.record("gen_ai.usage.input_tokens", u.prompt_tokens);
+    span.record("gen_ai.usage.output_tokens", u.completion_tokens);
+    span.record("gen_ai.usage.reasoning_tokens", reasoning);
+    if let Some(reason) = &response.stop_reason {
+        span.record("gen_ai.response.finish_reasons", finish_reason(reason));
+    }
     tracing::info!(
         "{name} via {}: {} prompt + {} completion tokens ({} reasoning)",
         model.model_name,
