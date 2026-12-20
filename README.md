@@ -1,6 +1,6 @@
 # Slovo dne
 
-A private web app for two people who teach each other one word a day. Bob learns German and Alice learns Spanish, with Czech as the shared language. Every day you add one Czech term. An LLM suggests the German and Spanish translations. Saving is instant. In the background, the LLM writes example sentences and Codex draws an illustration. Each of you then plays a daily 10-question quiz.
+A small web app for two people who teach each other one word a day. One learns German and the other Spanish, with Czech as the shared language. Every day you add one Czech term. An LLM suggests the German and Spanish translations. Saving is instant. In the background, the LLM writes example sentences and Codex draws an illustration. Each of you then plays a daily 10-question quiz.
 
 - Backend: Rust (axum, SQLite through rusqlite). The frontend is embedded in the single binary.
 - Frontend: Solid 2 with `@solidjs/router` 2 on plain Vite.
@@ -23,7 +23,7 @@ mise run dev
 ```
 
 Open http://localhost:5173. Without Google credentials, log in through the dev route:
-`http://localhost:5173/auth/dev?email=<BOB_EMAIL>`. It only works while `DEV_LOGIN=1`, which is the local default and is never set in production.
+`http://localhost:5173/auth/dev?email=alice@example.com`, or an address from your `ALLOWED_USERS`. It only works while `DEV_LOGIN=1`, which is the local default and is never set in production.
 
 By default, local AI calls return canned data and images are placeholders (`AI_BACKEND=mock`, `IMAGE_BACKEND=mock`). To use the real services, put `AI_BACKEND=groq` and `IMAGE_BACKEND=codex` in `.env`. The latter draws with your local Codex login.
 
@@ -37,49 +37,42 @@ Keep every secret in `.env` in the repo root. Git ignores it, and mise loads it.
 GEMINI_API_KEY=...          # from aistudio.google.com/apikey, free tier
 GROQ_API_KEY=...            # from console.groq.com/keys, free plan
 OPENROUTER_API_KEY=...      # optional, for AI_BACKEND=openrouter
-BOB_EMAIL=...
-ALICE_EMAIL=...
 GOOGLE_CLIENT_ID=...
 GOOGLE_CLIENT_SECRET=...
-DEPLOY_HOST=root@<server-ip>
+ALLOWED_USERS=you@example.com:de:You,partner@example.com:es:Partner
+START_DATE=2026-01-01       # optional: the word list shows every day since then that still lacks a word
 ```
+
+`ALLOWED_USERS` lists the two people who may sign in, as `email:language:name`, where the language is `de` or `es`. Without it, local runs use `alice@example.com` (Spanish) and `bob@example.com` (German).
 
 Two words a day use a few percent of the free limits. Groq's free plan, for instance, allows about 10 requests a minute, 100 a day and 8K tokens a minute; your exact limits are at console.groq.com/settings/limits. The server sends one AI request at a time. It retries rate limits (waiting as long as the provider's `retry-after` asks), server errors and dropped connections. Each provider gets 20 s for a suggestion and 3 minutes for the background job before the next one is asked. Each call logs its token counts.
 
 ### Google OAuth client
 
 1. In [Google Cloud Console](https://console.cloud.google.com/), create a project, e.g. "slovo-dne".
-2. Under **APIs & Services → OAuth consent screen**, choose External and fill in the app name and your email. Under Audience, add both Gmail addresses as test users. In "Testing" status, only those two accounts can sign in. The server also checks the allowlist.
+2. Under **APIs & Services → OAuth consent screen**, choose External and fill in the app name and your email. Under Audience, add both users' Gmail addresses as test users. In "Testing" status, only those two accounts can sign in. The server also checks the allowlist.
 3. Under **Credentials → Create credentials → OAuth client ID → Web application**:
-   - Authorized redirect URIs: `https://slovo.example.com/auth/callback` and, for local testing, `http://localhost:5173/auth/callback`
+   - Authorized redirect URIs: `https://<your host>/auth/callback` and, for local testing, `http://localhost:5173/auth/callback`
 4. Copy the client ID and secret into `.env`.
 
-## Deploying to the server
+## Running in production
 
-1. Create an Ubuntu server and add your SSH key. The cheapest size is enough, because nothing compiles on the server.
-2. DNS: wherever `example.com` is managed, add an `A` record `alice` pointing at the server's IP.
-3. Put `DEPLOY_HOST=root@<ip>` in `.env`.
-4. Run the one-time setup. It installs Caddy, the firewall, a `slovo` system user, the Codex CLI, a systemd unit and a nightly backup. The Caddy site goes into its own file, `/etc/caddy/sites/slovo.caddy`, imported from the main Caddyfile, so other apps on the same server keep theirs:
+Each release on GitHub has static Linux binaries for x86_64 and aarch64 with the frontend built in. The server needs nothing else, except the Codex CLI on its `PATH` (or at `CODEX_BIN`) for `IMAGE_BACKEND=codex`, logged in once with `codex login --device-auth` as the user the server runs as.
 
-   ```bash
-   mise run provision
-   ```
+The binary reads its settings from the environment:
 
-   Then log the server's Codex into your ChatGPT account. It prints a code to enter at the URL it shows:
+| Variable | Production value |
+| --- | --- |
+| `BIND` | `127.0.0.1:3000`, behind a reverse proxy that terminates TLS |
+| `PUBLIC_URL` | `https://<your host>` |
+| `DATA_DIR` | where the SQLite database and images live |
+| `ALLOWED_USERS` | `email:language:name` for each of the two users |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | the OAuth client |
+| `AI_BACKEND` | `gemini,groq`, with `GEMINI_API_KEY` and `GROQ_API_KEY` |
+| `IMAGE_BACKEND` | `codex`, with `CODEX_BIN` and `CODEX_HOME` if not the defaults |
+| `START_DATE` | optional, `YYYY-MM-DD` |
 
-   ```bash
-   mise run codex-login
-   ```
-
-5. Build and ship:
-
-   ```bash
-   mise run deploy
-   ```
-
-   This cross-compiles a static Linux binary on your Mac with cargo-zigbuild. It uploads the binary and `/etc/slovo/env`, which is generated from `.env`, then restarts the service and checks `https://slovo.example.com/healthz`. Caddy obtains the HTTPS certificate on its own once DNS resolves.
-
-Logs: `mise run logs`. Backups land in `/var/backups/slovo` on the server (the database and images, last 14 days).
+Keep `DEV_LOGIN` unset in production. `GET /healthz` answers `ok` once the server is up, and `slovo-dne --version` prints the version. Back up `DATA_DIR`: the database (with `sqlite3 slovo.db ".backup …"` while it runs) and the `images` folder.
 
 ## How the quiz picks questions
 
@@ -109,10 +102,9 @@ The word page polls every 3 s until both are done. "Nový obrázek" draws a fres
 ## GitHub Actions
 
 - **CI** (`ci.yml`) runs on every push to `main` and on pull requests: frontend typecheck, clippy and tests.
-- **Release** (`release.yml`) runs when you push a `v*` tag. It cross-compiles the binary, deploys it to the server with `deploy/deploy.sh` and publishes a GitHub release with the binary attached. "Run workflow" on the Actions tab redeploys the current `main` without a release.
-- **Provision** (`provision.yml`) is started by hand. It runs `deploy/provision.sh` on the server and is safe to re-run.
+- **Release** (`release.yml`) runs when you push a `v*` tag that matches the version in `server/Cargo.toml`. It cross-compiles both binaries and publishes a GitHub release with them attached.
 
-To release a new version:
+To release a new version, bump `version` in `server/Cargo.toml`, merge, then:
 
 ```bash
 git tag v0.2.0
@@ -121,5 +113,3 @@ git tag v0.2.0
 ```bash
 git push origin v0.2.0
 ```
-
-Repository secrets: `SSH_PRIVATE_KEY` (a deploy key used only by Actions; its public half is in the server's `authorized_keys`), `SSH_KNOWN_HOSTS`, `DEPLOY_HOST`, `GEMINI_API_KEY`, `GROQ_API_KEY`, `BOB_EMAIL`, `ALICE_EMAIL`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`. The Codex login can't run in Actions because it needs you to enter a device code. After the first provisioning, run `mise run codex-login` once from your machine.

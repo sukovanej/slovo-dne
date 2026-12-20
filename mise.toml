@@ -1,5 +1,5 @@
 [tools]
-rust = { version = "1.100", targets = "x86_64-unknown-linux-musl", components = "clippy" }
+rust = { version = "1.100", targets = "x86_64-unknown-linux-musl,aarch64-unknown-linux-musl", components = "clippy" }
 node = "26"
 pnpm = "12"
 zig = "0.17"
@@ -7,8 +7,8 @@ zig = "0.17"
 sccache = "0.21.0"
 
 [env]
-# Secrets live in .env (gitignored): GEMINI_API_KEY, GROQ_API_KEY, BOB_EMAIL, ALICE_EMAIL,
-# GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, DEPLOY_HOST.
+# Secrets and personal settings live in .env (gitignored): GEMINI_API_KEY, GROQ_API_KEY,
+# GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, ALLOWED_USERS, START_DATE.
 _.file = ".env"
 # sccache keeps compiled crates in one cache that every checkout and worktree shares.
 RUSTC_WRAPPER = "{{ env.RUSTC_WRAPPER | default(value='sccache') }}"
@@ -16,15 +16,13 @@ RUST_LOG = "slovo_dne=debug,tower_http=info"
 BIND = "127.0.0.1:3000"
 PUBLIC_URL = "http://localhost:5173"
 DATA_DIR = "{{config_root}}/.data"
-DOMAIN = "slovo.example.com"
-# The day you started; the word list shows every day since then that still lacks a word.
-START_DATE = "2026-01-01"
 # mock = canned AI output; set AI_BACKEND=gemini,groq in .env to call the real APIs locally.
 AI_BACKEND = "{{ env.AI_BACKEND | default(value='mock') }}"
 # mock = placeholder pictures; set IMAGE_BACKEND=codex in .env to draw with your local Codex login.
 IMAGE_BACKEND = "{{ env.IMAGE_BACKEND | default(value='mock') }}"
 DEV_LOGIN = "1"
-ALLOWED_USERS = "{{ env.BOB_EMAIL | default(value='bob@example.com') }}:de:Bob,{{ env.ALICE_EMAIL | default(value='alice@example.com') }}:es:Alice"
+# email:language:name for each of the two users; set the real ones in .env.
+ALLOWED_USERS = "{{ env.ALLOWED_USERS | default(value='alice@example.com:es:Alice,bob@example.com:de:Bob') }}"
 
 [tasks.install]
 description = "Install frontend dependencies"
@@ -59,24 +57,7 @@ dir = "web"
 run = "pnpm build"
 
 [tasks."build:release"]
-description = "Cross-compile a static Linux x86_64 binary with the frontend embedded"
+description = "Cross-compile static Linux binaries (x86_64 and aarch64) with the frontend embedded"
 depends = ["build:web"]
 dir = "server"
-run = "cargo zigbuild --release --target x86_64-unknown-linux-musl"
-
-[tasks.provision]
-description = "One-time setup of a fresh Ubuntu server (needs DEPLOY_HOST and DOMAIN)"
-run = "ssh \"$DEPLOY_HOST\" \"DOMAIN=$DOMAIN bash -s\" < deploy/provision.sh"
-
-[tasks.deploy]
-description = "Build, upload and restart the app on the server (needs DEPLOY_HOST)"
-depends = ["build:release"]
-run = "deploy/deploy.sh"
-
-[tasks.codex-login]
-description = "Log the server's Codex CLI into your ChatGPT account (device code, run once)"
-run = "ssh -t \"$DEPLOY_HOST\" sudo -u slovo -H env CODEX_HOME=/var/lib/slovo/.codex codex login --device-auth"
-
-[tasks.logs]
-description = "Follow the app logs on the server"
-run = "ssh \"$DEPLOY_HOST\" journalctl -u slovo -f -n 100"
+run = "cargo zigbuild --release --target x86_64-unknown-linux-musl --target aarch64-unknown-linux-musl"
