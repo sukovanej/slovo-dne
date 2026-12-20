@@ -1,0 +1,14 @@
+# Changelog
+
+## 0.0.2 (2026-12-20)
+
+- The server sends OpenTelemetry traces over OTLP/HTTP when `OTEL_EXPORTER_OTLP_ENDPOINT` is set. Without it, it only logs, as before. Each HTTP request is a span named after its route, and it continues a reverse proxy's `traceparent`. Each background job is a trace of its own, linked to the request that started it. Each LLM call is a `chat` span with the provider, model, token counts and finish reason, plus `error.type` when the next provider had to answer. See "Tracing" in the README.
+- Log lines start with the fields of the span they belong to, such as the route or the word's id.
+
+## 0.0.1 (2026-12-20)
+
+The first release from this repository, as static Linux binaries for x86_64 and aarch64. Deployment moved to a separate server repository.
+
+- The LLM is called through its API (Gemini, then Groq), no longer through the Claude Code CLI. When every provider fails, the page says why each one did.
+- Every word has a word class and its grammar, and the quiz asks about it: German articles, verb forms, comparatives, Spanish adjective agreement, German prepositions' cases and word order after conjunctions.
+- You can choose what the picture shows and steer each redraw.

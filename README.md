@@ -111,7 +111,7 @@ The word page polls every 3 s until both are done. "Nový obrázek" draws a fres
 - **CI** (`ci.yml`) runs on every push to `main` and on pull requests: frontend typecheck, clippy and tests.
 - **Release** (`release.yml`) runs when you push a `v*` tag that matches the version in `server/Cargo.toml`. It cross-compiles both binaries and publishes a GitHub release with them attached.
 
-To release a new version, bump `version` in `server/Cargo.toml`, merge, then:
+To release a new version, bump `version` in `server/Cargo.toml`, add its section to `CHANGELOG.md`, merge, then:
 
 ```bash
 git tag v0.0.2
