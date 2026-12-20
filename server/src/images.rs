@@ -64,6 +64,7 @@ pub fn subject(image_prompt: &str, cs: &str, de: &str, es: &str) -> String {
 
 /// Generates an illustration and stores it. Returns the file name inside the images dir.
 /// `instructions` are the user's extra wishes; they win over the default style.
+#[tracing::instrument(name = "image", skip_all)]
 pub async fn generate(
     backend: &ImageBackend,
     data_dir: &Path,

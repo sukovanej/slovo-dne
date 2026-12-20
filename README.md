@@ -71,8 +71,15 @@ The binary reads its settings from the environment:
 | `AI_BACKEND` | `gemini,groq`, with `GEMINI_API_KEY` and `GROQ_API_KEY` |
 | `IMAGE_BACKEND` | `codex`, with `CODEX_BIN` and `CODEX_HOME` if not the defaults |
 | `START_DATE` | optional, `YYYY-MM-DD` |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | optional, an OpenTelemetry collector such as `http://localhost:4318` |
 
 Keep `DEV_LOGIN` unset in production. `GET /healthz` answers `ok` once the server is up, and `slovo-dne --version` prints the version. Back up `DATA_DIR`: the database (with `sqlite3 slovo.db ".backup …"` while it runs) and the `images` folder.
+
+## Tracing
+
+With `OTEL_EXPORTER_OTLP_ENDPOINT` set, the server sends OpenTelemetry traces over OTLP/HTTP (protobuf) to that collector. Without it, the server only logs. Each HTTP request is a span named after its route, such as `POST /api/words`, and continues a trace from a reverse proxy's `traceparent` header. Each background job is a trace of its own, linked to the request that started it. Every LLM call is a `chat` span with the GenAI attributes: provider, model, token counts, finish reason, and `error.type` when the provider failed and the next one was asked.
+
+The exporter reads the standard variables: `OTEL_EXPORTER_OTLP_HEADERS` for a vendor's API key, `OTEL_SERVICE_NAME` (default `slovo-dne`), `OTEL_RESOURCE_ATTRIBUTES` and `OTEL_TRACES_SAMPLER`. `OTEL_SDK_DISABLED=true` turns it off. `RUST_LOG` filters spans as it filters logs.
 
 ## How the quiz picks questions
 
