@@ -27,7 +27,7 @@ Open http://localhost:5173. Without Google credentials, log in through the dev r
 
 By default, local AI calls return canned data and images are placeholders (`AI_BACKEND=mock`, `IMAGE_BACKEND=mock`). To use the real services, put `AI_BACKEND=groq` and `IMAGE_BACKEND=codex` in `.env`. The latter draws with your local Codex login.
 
-Other tasks: `mise run check` (typecheck, clippy, tests), `mise run build:release`, `mise tasks` for the full list.
+Other tasks: `mise run check` (typecheck, frontend and backend tests, clippy), `mise run build:release`, `mise tasks` for the full list.
 
 ## Secrets: `.env`
 
@@ -108,7 +108,7 @@ The word page polls every 3 s until both are done. "Nový obrázek" draws a fres
 
 ## GitHub Actions
 
-- **CI** (`ci.yml`) runs on every push to `main` and on pull requests: frontend typecheck, clippy and tests.
+- **CI** (`ci.yml`) runs on every push to `main` and on pull requests: frontend typecheck and tests, clippy and backend tests.
 - **Release** (`release.yml`) runs when you push a `v*` tag that matches the version in `server/Cargo.toml`. It cross-compiles both binaries and publishes a GitHub release with them attached.
 
 To release a new version, bump `version` in `server/Cargo.toml`, add its section to `CHANGELOG.md`, merge, then:

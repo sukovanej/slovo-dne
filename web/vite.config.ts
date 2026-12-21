@@ -1,4 +1,4 @@
-import { defineConfig } from "vite";
+import { defineConfig } from "vitest/config";
 import solid from "@solidjs/vite-plugin";
 
 const backend = "http://127.0.0.1:3000";
@@ -14,4 +14,8 @@ export default defineConfig({
     },
   },
   build: { target: "es2022" },
+  test: {
+    environment: "jsdom",
+    setupFiles: ["src/tests/setup.ts"],
+  },
 });

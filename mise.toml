@@ -44,9 +44,10 @@ description = "Run server and frontend together"
 depends = ["dev:server", "dev:web"]
 
 [tasks.check]
-description = "Typecheck frontend, lint and test backend"
+description = "Typecheck and test frontend, lint and test backend"
 run = [
   "cd web && pnpm typecheck",
+  "cd web && pnpm test",
   "cd server && cargo clippy --all-targets -- -D warnings",
   "cd server && cargo test",
 ]
