@@ -1,7 +1,7 @@
 import type { JSX } from "@solidjs/web";
 
 /** 24x24 stroke icons. Functions, so each use creates its own DOM nodes. */
-const PATHS: Record<string, () => JSX.Element> = {
+const PATHS = {
   home: () => (
     <>
       <path d="M3 10.5 12 3l9 7.5" />
@@ -122,7 +122,7 @@ const PATHS: Record<string, () => JSX.Element> = {
       <path d="M12 10v4M12 17h.01" />
     </>
   ),
-};
+} satisfies Record<string, () => JSX.Element>;
 
 export type IconName = keyof typeof PATHS;
 

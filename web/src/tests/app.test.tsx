@@ -1,36 +1,7 @@
-import { captureArtifact } from "@solidjs/diagnostics";
-import { render } from "@solidjs/web";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import App from "../App";
-import { fakeBackend } from "./backend";
+import { describe, expect, it } from "vitest";
+import { sample } from "./backend";
+import { visit } from "./harness";
 import { TIMING_CODES as allow } from "./timing";
-
-let dispose: (() => void) | undefined;
-
-afterEach(() => {
-  dispose?.();
-  dispose = undefined;
-  document.body.innerHTML = "";
-});
-
-/** Renders the app at `path` and waits until no skeleton is left and `text` is on the page. */
-async function open(path: string, text: string, { signedIn = true } = {}) {
-  history.replaceState(null, "", path);
-  const unanswered = fakeBackend({ signedIn });
-  const root = document.body.appendChild(document.createElement("div"));
-  const { artifact } = await captureArtifact(
-    async () => {
-      dispose = render(() => <App />, root);
-      await vi.waitFor(() => {
-        expect(root.querySelector(".splash, .skeleton")).toBeNull();
-        expect(root.textContent).toContain(text);
-      });
-    },
-    { scenario: path },
-  );
-  expect(unanswered).toEqual([]);
-  return artifact;
-}
 
 describe("every page renders without Solid diagnostics", () => {
   it.each([
@@ -42,11 +13,35 @@ describe("every page renders without Solid diagnostics", () => {
     ["/statistiky", "Posledních 14 dní"],
     ["/neexistuje", "Dnešní slovo"],
   ])("%s", async (path, text) => {
-    expect(await open(path, text)).toHaveNoDiagnostics({ allow });
+    const { artifact } = await visit(path, (page) => page.see(text));
+    expect(artifact).toHaveNoDiagnostics({ allow });
   });
 
   it("login screen", async () => {
-    const artifact = await open("/", "Přihlásit přes Google", { signedIn: false });
+    const { artifact } = await visit("/", (page) => page.see("Přihlásit přes Google"), { signedIn: false });
+    expect(artifact).toHaveNoDiagnostics({ allow });
+  });
+});
+
+describe("app shell", () => {
+  it("shows a failed sign-in check and asks again on retry", async () => {
+    let fail = true;
+    const { artifact, calls } = await visit(
+      "/",
+      async (page) => {
+        await page.see("Server spadl");
+        fail = false;
+        page.click("Zkusit znovu");
+        await page.see("Dnešní slovo");
+      },
+      {
+        overrides: {
+          "GET /api/me": () =>
+            fail ? Response.json({ error: "Server spadl" }, { status: 500 }) : sample.me,
+        },
+      },
+    );
+    expect(calls.filter((c) => c.key === "GET /api/me")).toHaveLength(2);
     expect(artifact).toHaveNoDiagnostics({ allow });
   });
 });

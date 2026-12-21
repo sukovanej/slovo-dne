@@ -185,13 +185,10 @@ export default function WordDetail() {
     });
   };
 
-  const exampleField =
-    (lang: Lang, i: number, key: keyof Example) => (e: { currentTarget: { value: string } }) => {
-      const v = e.currentTarget.value;
-      setDraft((d) => {
-        d[`examples_${lang}`][i][key] = v;
-      });
-    };
+  const setExample = (lang: Lang, i: number, key: keyof Example, v: string) =>
+    setDraft((d) => {
+      d[`examples_${lang}`][i][key] = v;
+    });
 
   return (
     <>
@@ -260,8 +257,12 @@ export default function WordDetail() {
                   <For each={draft[`examples_${lang}`]}>
                     {(ex, i) => (
                       <div class="example-edit">
-                        <input value={ex.text} onInput={exampleField(lang, i(), "text")} />
-                        <input value={ex.cs} onInput={exampleField(lang, i(), "cs")} placeholder="česky" />
+                        <input value={ex.text} onInput={(e) => setExample(lang, i(), "text", e.currentTarget.value)} />
+                        <input
+                          value={ex.cs}
+                          onInput={(e) => setExample(lang, i(), "cs", e.currentTarget.value)}
+                          placeholder="česky"
+                        />
                       </div>
                     )}
                   </For>

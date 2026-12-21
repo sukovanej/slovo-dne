@@ -79,6 +79,19 @@ export function endings(forms: string[]): Part[][] {
   );
 }
 
+/** One form with its changing part coloured. */
+function Parts(props: { parts: Part[] }) {
+  return (
+    <For each={props.parts} keyed={false}>
+      {(p) => (
+        <Show when={p().hot} fallback={p().text}>
+          <span class="hot">{p().text}</span>
+        </Show>
+      )}
+    </For>
+  );
+}
+
 const TENSES: Tense[] = ["present", "past", "perfect"];
 
 /** Singular persons on the left, plural on the right; the changing endings are coloured. */
@@ -118,12 +131,14 @@ export function ConjugationCard(props: { lang: Lang; verb: string; conjugation: 
         </Show>
       </header>
       <ol class="conj-grid">
-        <For each={endings(PERSONS.map((p) => active().forms[p]))}>
+        {/* By position: a new copy of the same forms (a poll, a tense switch) updates the rows in
+            place instead of rebuilding them and replaying their entry animation. */}
+        <For each={endings(PERSONS.map((p) => active().forms[p]))} keyed={false}>
           {(parts, i) => (
-            <li style={{ "animation-delay": `${i() * 25}ms` }}>
-              <span class="conj-pron">{PRONOUNS[props.lang][PERSONS[i()]]}</span>
+            <li style={{ "animation-delay": `${i * 25}ms` }}>
+              <span class="conj-pron">{PRONOUNS[props.lang][PERSONS[i]]}</span>
               <span class="conj-form">
-                <For each={parts}>{(p) => (p.hot ? <span class="hot">{p.text}</span> : p.text)}</For>
+                <Parts parts={parts()} />
               </span>
             </li>
           )}
@@ -159,12 +174,12 @@ export function FormsCard(props: {
         </div>
       </header>
       <ol class="conj-grid forms-grid" style={{ "grid-template-columns": `repeat(${columns()}, 1fr)` }}>
-        <For each={endings(props.forms.map((f) => f.form))}>
+        <For each={endings(props.forms.map((f) => f.form))} keyed={false}>
           {(parts, i) => (
-            <li style={{ "animation-delay": `${i() * 25}ms` }}>
-              <span class="conj-pron">{props.forms[i()].label}</span>
+            <li style={{ "animation-delay": `${i * 25}ms` }}>
+              <span class="conj-pron">{props.forms[i].label}</span>
               <span class="conj-form">
-                <For each={parts}>{(p) => (p.hot ? <span class="hot">{p.text}</span> : p.text)}</For>
+                <Parts parts={parts()} />
               </span>
             </li>
           )}

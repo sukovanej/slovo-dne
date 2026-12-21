@@ -152,14 +152,19 @@ export default function Words() {
         }
       >
         <div class="word-grid">
-          <For each={items()}>
-            {(item) =>
-              item.kind === "word" ? (
-                <WordCard word={item.word} learning={me.learning} />
-              ) : (
-                <MissingCard date={item.date} />
-              )
-            }
+          {/* Keyed by what each card is, so a search or a refetch keeps the cards it still shows. */}
+          <For each={items()} keyed={(item) => (item.kind === "word" ? `word-${item.word.id}` : item.date)}>
+            {(item) => {
+              const word = () => {
+                const i = item();
+                return i.kind === "word" ? i.word : null;
+              };
+              return (
+                <Show when={word()} fallback={<MissingCard date={item().date} />}>
+                  {(w) => <WordCard word={w()} learning={me.learning} />}
+                </Show>
+              );
+            }}
           </For>
         </div>
       </Show>
