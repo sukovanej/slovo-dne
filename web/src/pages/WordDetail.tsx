@@ -396,11 +396,12 @@ export default function WordDetail() {
                   Příklady
                 </h2>
                 <ul class={["examples", lang, { stale: writing() }]}>
-                  <For each={word()[`examples_${lang}`]}>
+                  {/* By position: sentences have no id, and every poll brings a new copy of them. */}
+                  <For each={word()[`examples_${lang}`]} keyed={false}>
                     {(ex) => (
                       <li>
-                        <span class="ex-text">{ex.text}</span>
-                        <span class="ex-cs">{ex.cs}</span>
+                        <span class="ex-text">{ex().text}</span>
+                        <span class="ex-cs">{ex().cs}</span>
                       </li>
                     )}
                   </For>
