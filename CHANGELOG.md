@@ -3,6 +3,7 @@
 ## Unreleased
 
 - A word's conjugation table no longer replays its entry animation every 3 seconds while the sentences are being written.
+- A word's example sentences are no longer rebuilt each time the page fetches the word again, while a picture is being drawn or after saving.
 - Text typed into the "Nový obrázek" dialog stays put when the page fetches a new copy of the word in the background.
 - Searching the word list keeps the cards it still shows instead of rebuilding them all.
 

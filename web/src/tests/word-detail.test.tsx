@@ -20,6 +20,11 @@ const verb: WordDetail = {
   de: { word: "laufen" },
   es: { word: "correr" },
   grammar: { verb: { es: { present } } },
+  examples_es: [
+    { text: "Corro cada día.", cs: "Běhám každý den." },
+    { text: "Ella corre rápido.", cs: "Běhá rychle." },
+    { text: "Corremos juntos.", cs: "Běháme spolu." },
+  ],
   examples_status: "pending",
   image_status: "pending",
 };
@@ -29,7 +34,7 @@ afterEach(() => {
 });
 
 describe("word detail", () => {
-  it("polls until the picture is drawn and keeps the conjugation table meanwhile", async () => {
+  it("polls until the picture is drawn and keeps the table and sentences meanwhile", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     let polls = 0;
     const { artifact } = await visit(
@@ -37,11 +42,13 @@ describe("word detail", () => {
       async (page) => {
         await page.see("corremos");
         const row = page.root.querySelector(".conj-grid li");
+        const sentence = page.root.querySelector(".examples li");
 
         await vi.advanceTimersByTimeAsync(3000);
         await vi.waitFor(() => expect(polls).toBe(2));
-        // Still pending: the new copy of the word must not rebuild the table.
+        // Still pending: the new copy of the word must not rebuild the table or the sentences.
         expect(page.root.querySelector(".conj-grid li")).toBe(row);
+        expect(page.root.querySelector(".examples li")).toBe(sentence);
 
         await vi.advanceTimersByTimeAsync(3000);
         await page.see("Obrázek je hotový.");
