@@ -1,4 +1,4 @@
-import { createMemo, createSignal, For, Show, untrack } from "solid-js";
+import { createMemo, createSignal, For, Show } from "solid-js";
 import { useLocation, useNavigate } from "@solidjs/router";
 import { api, type Candidate, type Category, type Lang, type Suggestions } from "../api";
 import { CategoryPicker } from "../components/Grammar";
@@ -11,8 +11,8 @@ export default function AddWord() {
   const navigate = useNavigate();
   const words = createMemo(() => api.words());
 
-  const initialDate = untrack(() => new URLSearchParams(location.search).get("date")) || todayIso();
-  const [date, setDate] = createSignal(initialDate);
+  // Seeded from ?date= (the "fill in a missing day" links); follows the link if it changes.
+  const [date, setDate] = createSignal(() => new URLSearchParams(location.search).get("date") || todayIso());
   const [cs, setCs] = createSignal("");
   const [hint, setHint] = createSignal("");
   const [showHint, setShowHint] = createSignal(false);

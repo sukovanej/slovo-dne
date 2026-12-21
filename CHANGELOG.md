@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- A word's conjugation table no longer replays its entry animation every 3 seconds while the sentences are being written.
+- Text typed into the "Nový obrázek" dialog stays put when the page fetches a new copy of the word in the background.
+- Searching the word list keeps the cards it still shows instead of rebuilding them all.
+
 ## 0.0.2 (2026-12-20)
 
 - The server sends OpenTelemetry traces over OTLP/HTTP when `OTEL_EXPORTER_OTLP_ENDPOINT` is set. Without it, it only logs, as before. Each HTTP request is a span named after its route, and it continues a reverse proxy's `traceparent`. Each background job is a trace of its own, linked to the request that started it. Each LLM call is a `chat` span with the provider, model, token counts and finish reason, plus `error.type` when the next provider had to answer. See "Tracing" in the README.

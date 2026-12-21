@@ -1,4 +1,4 @@
-import { createSignal, onSettled } from "solid-js";
+import { onSettled } from "solid-js";
 import Icon from "./Icon";
 
 export interface RedrawRequest {
@@ -17,8 +17,6 @@ export default function RedrawDialog(props: {
 }) {
   let dialog: HTMLDialogElement | undefined;
   let instructionsInput: HTMLTextAreaElement | undefined;
-  const [prompt, setPrompt] = createSignal(props.prompt);
-  const [instructions, setInstructions] = createSignal(props.instructions);
 
   onSettled(() => {
     dialog?.showModal();
@@ -26,9 +24,12 @@ export default function RedrawDialog(props: {
     return () => dialog?.close();
   });
 
-  const submit = (e: Event) => {
+  // The fields start from the stored brief and keep what was typed: a poll that brings a new
+  // copy of the word while the dialog is open doesn't overwrite them.
+  const submit = (e: SubmitEvent & { currentTarget: HTMLFormElement }) => {
     e.preventDefault();
-    props.onClose({ prompt: prompt(), instructions: instructions() });
+    const form = new FormData(e.currentTarget);
+    props.onClose({ prompt: String(form.get("prompt")), instructions: String(form.get("instructions")) });
   };
 
   return (
@@ -53,9 +54,9 @@ export default function RedrawDialog(props: {
           <span class="field-label">Pokyny</span>
           <textarea
             ref={(el) => (instructionsInput = el)}
+            name="instructions"
             rows={2}
-            value={instructions()}
-            onInput={(e) => setInstructions(e.currentTarget.value)}
+            defaultValue={props.instructions}
             placeholder="např. v zimě, bez lidí, víc barev"
           />
           <span class="field-hint">Nepovinné. Mají přednost před výchozím stylem.</span>
@@ -63,9 +64,9 @@ export default function RedrawDialog(props: {
         <label class="field">
           <span class="field-label">Co nakreslit</span>
           <textarea
+            name="prompt"
             rows={3}
-            value={prompt()}
-            onInput={(e) => setPrompt(e.currentTarget.value)}
+            defaultValue={props.prompt}
             placeholder="Prázdné = scéna podle slova"
           />
         </label>

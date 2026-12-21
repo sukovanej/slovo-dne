@@ -1,4 +1,4 @@
-import { createEffect, createSignal, For, onSettled, Show, type ParentComponent } from "solid-js";
+import { createEffect, createSignal, For, onFlush, onSettled, Show, type ParentComponent } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import Icon, { type IconName } from "./Icon";
 
@@ -166,7 +166,8 @@ export function Menu(props: {
                 class={["menu-item", { danger: item.danger }]}
                 disabled={item.disabled}
                 onClick={() => {
-                  setOpen(false);
+                  // Lands on its own, so the menu closes even when onSelect navigates or refetches.
+                  onFlush(() => setOpen(false));
                   item.onSelect();
                 }}
               >
