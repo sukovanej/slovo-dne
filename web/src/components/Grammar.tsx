@@ -3,8 +3,27 @@ import { CATEGORIES, type Category, type Conjugation, type Lang, PERSONS, type T
 import { CATEGORY_NAME, GENDER_NAME, PRONOUNS, TENSE_NAME, TENSE_TITLE } from "../lib";
 import { LangPill } from "./ui";
 
+/**
+ * Text that moves to the next line a whole word at a time. A word too long for a line of its own is
+ * hyphenated by the rules of its language: "Weihnachts-gebäck".
+ */
+export function WordText(props: { lang: Lang | "cs"; text: string }) {
+  return (
+    <For each={props.text.split(" ")} keyed={false}>
+      {(word, i) => (
+        <>
+          {i > 0 ? " " : ""}
+          <span class="whole-word" lang={props.lang}>
+            {word()}
+          </span>
+        </>
+      )}
+    </For>
+  );
+}
+
 /** A word with a noun's article set off in the colour of its gender. */
-export function TermText(props: { term: Term }) {
+export function TermText(props: { lang: Lang; term: Term }) {
   return (
     <span class="term">
       <Show when={props.term.gender}>
@@ -16,7 +35,7 @@ export function TermText(props: { term: Term }) {
           </>
         )}
       </Show>
-      {props.term.word}
+      <WordText lang={props.lang} text={props.term.word} />
     </span>
   );
 }
@@ -110,7 +129,9 @@ export function ConjugationCard(props: { lang: Lang; verb: string; conjugation: 
             </LangPill>
             Časování
           </span>
-          <span class="conj-verb">{props.verb}</span>
+          <span class="conj-verb">
+            <WordText lang={props.lang} text={props.verb} />
+          </span>
         </div>
         <Show when={tenses().length > 1}>
           <div class="conj-tabs" role="tablist" aria-label="Čas">
@@ -170,7 +191,9 @@ export function FormsCard(props: {
             </LangPill>
             {props.title}
           </span>
-          <span class="conj-verb">{props.word}</span>
+          <span class="conj-verb">
+            <WordText lang={props.lang} text={props.word} />
+          </span>
         </div>
       </header>
       <ol class="conj-grid forms-grid" style={{ "grid-template-columns": `repeat(${columns()}, 1fr)` }}>

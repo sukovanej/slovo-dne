@@ -36,4 +36,23 @@ describe("words", () => {
     );
     expect(artifact).toHaveNoDiagnostics({ allow });
   });
+
+  it("marks each word with its language, so the browser can hyphenate a long one", async () => {
+    const word = { ...sample.word, es: { word: "dulces navideños", article: "los", gender: "masculine_plural" } };
+    const { artifact } = await visit(
+      "/slova",
+      async (page) => {
+        await page.see("los dulces navideños");
+        const marked = [...page.root.querySelectorAll<HTMLElement>(".word-card .whole-word")];
+        expect(marked.map((w) => [w.lang, w.textContent])).toEqual([
+          ["es", "dulces"],
+          ["es", "navideños"],
+          ["cs", "pes"],
+          ["de", "Hund"],
+        ]);
+      },
+      { overrides: { "GET /api/words": [word] } },
+    );
+    expect(artifact).toHaveNoDiagnostics({ allow });
+  });
 });

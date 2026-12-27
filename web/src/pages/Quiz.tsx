@@ -1,5 +1,6 @@
 import { createSignal, For, Match, onSettled, Show, Switch } from "solid-js";
 import { api, type Lang, type QuestionKind, type QuizState } from "../api";
+import { WordText } from "../components/Grammar";
 import Icon from "../components/Icon";
 import { Confetti, LangPill, Spinner, toast } from "../components/ui";
 import { DEGREE_NAME, LANG_NAME, TENSE_NAME } from "../lib";
@@ -32,6 +33,12 @@ function direction(k: QuestionKind, learning: Lang): { from: Lang | "cs"; to: La
     case "word_order":
       return { lang: learning, topic: "slovosled" };
   }
+}
+
+/** The language a question's prompt is written in. */
+function promptLang(k: QuestionKind, learning: Lang): Lang | "cs" {
+  const d = direction(k, learning);
+  return "topic" in d ? d.lang : d.from;
 }
 
 /** The tense or degree a question asks for, shown next to the prompt in the review. */
@@ -213,7 +220,9 @@ export default function Quiz() {
                   );
                 })()}
               </div>
-              <h1 class="prompt-word">{q().prompt}</h1>
+              <h1 class="prompt-word">
+                <WordText lang={promptLang(q(), quiz().learning)} text={q().prompt} />
+              </h1>
               <p class="prompt-ask">{ask(q())}</p>
             </div>
 

@@ -2,7 +2,7 @@ import type { Lang, WordSummary } from "../api";
 import Cover from "./Cover";
 import { formatDate, other } from "../lib";
 import { LangPill } from "./ui";
-import { TermText } from "./Grammar";
+import { TermText, WordText } from "./Grammar";
 
 export default function WordCard(props: { word: WordSummary; learning: Lang }) {
   return (
@@ -17,12 +17,14 @@ export default function WordCard(props: { word: WordSummary; learning: Lang }) {
       <div class="word-card-body">
         <span class="word-card-date">{formatDate(props.word.date)}</span>
         <span class="word-card-target">
-          <TermText term={props.word[props.learning]} />
+          <TermText lang={props.learning} term={props.word[props.learning]} />
         </span>
-        <span class="word-card-cs">{props.word.cs}</span>
+        <span class="word-card-cs">
+          <WordText lang="cs" text={props.word.cs} />
+        </span>
         <span style={{ "margin-top": "6px" }}>
           <LangPill lang={other(props.learning)} size="sm">
-            <TermText term={props.word[other(props.learning)]} />
+            <TermText lang={other(props.learning)} term={props.word[other(props.learning)]} />
           </LangPill>
         </span>
       </div>

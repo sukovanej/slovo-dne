@@ -286,7 +286,7 @@ function PersonCard(props: { user: User; today: string }) {
                   <a href={`/slova/${w.word_id}`}>
                     <span class="hard-word">
                       <strong>
-                        <TermText term={w[u().learning]} />
+                        <TermText lang={u().learning} term={w[u().learning]} />
                       </strong>
                       <span>{w.cs}</span>
                     </span>
