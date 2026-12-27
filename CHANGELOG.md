@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A word too long for its line, such as "Weihnachtsgebäck" on a card in the word list, is hyphenated at a syllable instead of being cut off at the edge.
+
 ## [0.0.3] - 2026-12-21
 
 ### Fixed

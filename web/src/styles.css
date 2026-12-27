@@ -113,6 +113,7 @@ body {
   -webkit-tap-highlight-color: transparent;
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
+  overflow-wrap: break-word;
 }
 
 /* Behave like an app, not a web page: no pinch or double-tap zoom, and no
@@ -578,7 +579,8 @@ button {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  border-radius: 999px;
+  /* Half of one line's height, so the corners stay clear of the text when it wraps. */
+  border-radius: 12px;
   font-weight: 700;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -978,6 +980,19 @@ button {
 }
 [data-gender="plural"] {
   --gender: var(--plural);
+}
+
+/* As a box of its own a word wraps whole, and breaks inside only when it is wider than the line. */
+.whole-word {
+  display: inline-block;
+  max-width: 100%;
+  -webkit-hyphens: auto;
+  hyphens: auto;
+}
+
+/* A pill is small, so its words fill each line and hyphenate at the end of it. */
+.lang-pill .whole-word {
+  display: inline;
 }
 
 /* The article sits smaller and lighter in front of the word, in its gender's colour. */

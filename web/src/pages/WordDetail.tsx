@@ -2,7 +2,7 @@ import { createSignal, createStore, For, Match, onSettled, Show, snapshot, Switc
 import { useNavigate, useParams } from "@solidjs/router";
 import { api, type Category, type Example, type Lang, type WordDetail as Word } from "../api";
 import Cover from "../components/Cover";
-import { CategoryPicker, ConjugationCard, FormsCard, GenderTag, TermText } from "../components/Grammar";
+import { CategoryPicker, ConjugationCard, FormsCard, GenderTag, TermText, WordText } from "../components/Grammar";
 import Icon from "../components/Icon";
 import RedrawDialog, { type RedrawRequest } from "../components/RedrawDialog";
 import { confirmDialog, LangPill, Menu, Spinner, toast } from "../components/ui";
@@ -335,7 +335,7 @@ export default function WordDetail() {
             <Show when={word().created_by}>{(n) => <> · přidal(a) {n()}</>}</Show>
           </p>
           <h1 class="word-target">
-            <TermText term={word()[me.learning]} />
+            <TermText lang={me.learning} term={word()[me.learning]} />
           </h1>
           <Show when={categoryOf(word().grammar)}>
             {(c) => (
@@ -348,11 +348,13 @@ export default function WordDetail() {
           </Show>
           <p class="word-line">
             <LangPill lang="cs">cs</LangPill>
-            {word().cs}
+            <span>
+              <WordText lang="cs" text={word().cs} />
+            </span>
           </p>
           <p class="word-line">
             <LangPill lang={other(me.learning)}>{other(me.learning)}</LangPill>
-            <TermText term={word()[other(me.learning)]} />
+            <TermText lang={other(me.learning)} term={word()[other(me.learning)]} />
             <GenderTag term={word()[other(me.learning)]} />
             {usage(other(me.learning))}
           </p>
